@@ -55,7 +55,7 @@
       <i class="las la-magic ai-bar-icon ai-bar-icon--busy"></i>
       <div class="ai-bar-text">
         <span class="ai-bar-title">{STEPS[stepIndex]}…</span>
-        <span class="ai-bar-sub">{elapsed}s · larger sections can take up to a minute</span>
+        <span class="ai-bar-sub">{elapsed}s · longer documents can sometimes take a few minutes</span>
       </div>
       <button class="btn btn-secondary ai-bar-btn" on:click={() => dispatch('cancel')}>Cancel</button>
     </div>

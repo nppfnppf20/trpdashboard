@@ -29,7 +29,7 @@ export async function generateCustomDraft({ prompt, provider, use_house_style })
  *   mode 'edits' -> apply with applyAiEditResult(html, { edits }, paragraphIds) from $lib/utils/documentEdits.js
  *   mode 'full'  -> html is the complete document
  */
-export async function sendCreateChat(projectId, { messages, sources = {}, docTypeId = null, documentHtml = '', selection = null, imports = [], useHouseStyle = true, mode = 'edit' }) {
+export async function sendCreateChat(projectId, { messages, sources = {}, docTypeId = null, documentHtml = '', selection = null, imports = [], useHouseStyle = true, mode = 'edit', onEvent = null }) {
   const res = await authFetch(`/api/draft-create/projects/${projectId}/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -42,11 +42,46 @@ export async function sendCreateChat(projectId, { messages, sources = {}, docTyp
       imports,
       use_house_style: useHouseStyle,
       mode,
+      stream: !!onEvent,
     }),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.error || 'Failed to get a response');
   }
-  return res.json();
+  if (!onEvent) return res.json();
+
+  // Streamed: server-sent events. onEvent receives each event as it arrives:
+  //   {type:'call'}                 a model call has started (clear any text shown from an earlier one)
+  //   {type:'delta', text}          a piece of the reply
+  //   {type:'progress', chars}      the document or edits are being written (characters so far)
+  //   {type:'status', text}         e.g. a retry
+  // and the promise resolves with the final result (the same object the non-streamed call returns).
+  if (!res.body) throw new Error('The answer could not be streamed. Please try again.');
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let done = null;
+
+  const handle = (frame) => {
+    const line = frame.split('\n').find(l => l.startsWith('data:'));
+    if (!line) return;
+    const event = JSON.parse(line.slice(5));
+    if (event.type === 'done') done = event;
+    else if (event.type === 'error') throw new Error(event.message || 'Failed to get a response');
+    else onEvent(event);
+  };
+
+  while (true) {
+    const { value, done: finished } = await reader.read();
+    if (finished) break;
+    buffer += decoder.decode(value, { stream: true });
+    const frames = buffer.split('\n\n');
+    buffer = frames.pop() ?? ''; // the last piece may be an incomplete frame
+    frames.forEach(handle);
+  }
+  if (buffer.trim()) handle(buffer);
+
+  if (!done) throw new Error('The response was interrupted. Please try again.');
+  return done;
 }

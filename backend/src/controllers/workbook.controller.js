@@ -538,10 +538,9 @@ export async function applyAdvancement(req, res) {
       } else if (op.op === 'new_item') {
         const d = op.data || {};
         if (!ITEM_TYPES.includes(d.type) || !str(d.subject).trim()) continue;
-        const id = await insertItem(client, projectId, { ...d, raised: when, update: d.type === 'action' || d.type === 'decision' ? '' : `${mark}Raised from ${src.toLowerCase()}.` }, userId);
-        if (d.type === 'action') {
-          await client.query(`INSERT INTO public.workbook_progress (item_id, entry_date, source, body, created_by) VALUES ($1, $2::date, $3, $4, $5)`, [id, when, src, `Raised from ${src.toLowerCase()}.`, userId]);
-        }
+        // A new action starts with no progress entry: its raised date already says when it began, and the log is for
+        // movement after that. (Risks and issues still get a "Raised from" line in their Update column.)
+        await insertItem(client, projectId, { ...d, raised: when, update: d.type === 'action' || d.type === 'decision' ? '' : `${mark}Raised from ${src.toLowerCase()}.` }, userId);
         applied++;
       } else if (op.op === 'link') {
         const { rows: [it] } = await client.query(`SELECT id, item_type FROM public.workbook_items WHERE id = $1 AND project_id = $2`, [intOrNull(op.item_id), projectId]);

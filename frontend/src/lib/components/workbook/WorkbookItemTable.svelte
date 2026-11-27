@@ -115,7 +115,7 @@
             <td><textarea class="wt-cell wt-left" rows="1" use:autosize={it.text} value={it.text} on:change={e => text(it, 'text', e)} aria-label={LABEL[type].text}></textarea></td>
             <td><input class="wt-cell wt-date" type="date" value={it.raised || ''} on:change={e => date(it, 'raised', e)} aria-label="Date"></td>
             {#if type !== 'decision'}
-              <td class:wt-late={isOverdue(it)}><input class="wt-cell wt-date" type="date" value={it.target || ''} on:change={e => date(it, 'target', e)} aria-label="Target date"></td>
+              <td class:wt-late={isOverdue(it)}><input class="wt-cell wt-date" class:wt-empty={!it.target} type="date" value={it.target || ''} on:change={e => date(it, 'target', e)} aria-label="Target date"></td>
             {/if}
             <td><input class="wt-cell" list="wb-owners" value={it.owner} on:change={e => text(it, 'owner', e)} aria-label="Owner"></td>
             {#if type !== 'decision'}
@@ -207,6 +207,8 @@
   .wt-select { cursor: pointer; }
   .wt-table th.wt-left, .wt-cell.wt-left { text-align: left; text-align-last: auto; }
   .wt-late .wt-date { color: var(--color-red-600); font-weight: 600; }
+  /* No date set: hide the "dd/mm/yyyy" text but keep the calendar button. It shows again while the cell is being edited. */
+  .wt-date.wt-empty:not(:focus)::-webkit-datetime-edit { color: transparent; }
 
   .wt-pill { display: block; box-sizing: border-box; width: 2.25rem; margin-inline: auto; border: none; border-radius: var(--radius-pill); padding: 0.2rem 0.25rem; font-family: inherit; font-size: 0.71875rem; font-weight: 600; text-align: center; text-align-last: center; padding-inline: 0; cursor: pointer; appearance: none; -webkit-appearance: none; }
   .pill-danger { background: var(--color-badge-danger-bg); color: var(--color-badge-danger-fg); }

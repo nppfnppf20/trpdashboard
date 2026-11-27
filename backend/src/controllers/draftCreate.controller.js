@@ -76,6 +76,18 @@ export async function createChat(req, res) {
   const chatMode = req.body?.mode === 'ask' ? 'ask' : 'edit';
   const imports = cleanImports(req.body?.imports);
 
+  // Streaming (see the block before callModel). `send` and `finish` work for both modes:
+  // without streaming, send does nothing and finish answers with normal JSON.
+  const streaming = req.body?.stream === true;
+  let streamStarted = false;
+  const abort = new AbortController();
+  const send = event => { if (streamStarted && !res.writableEnded) res.write(`data: ${JSON.stringify(event)}\n\n`); };
+  const finish = (status, body) => {
+    if (!streamStarted) return res.status(status).json(body);
+    send(status >= 400 ? { type: 'error', message: body.error } : { type: 'done', ...body });
+    return res.end();
+  };
+
   const history = (Array.isArray(messages) ? messages : [])
     .filter(m => (m?.role === 'user' || m?.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
     .map(m => ({ role: m.role, content: m.content }));
@@ -145,14 +157,66 @@ export async function createChat(req, res) {
       chatMode,
     });
 
-    const callModel = msgs => client.messages.create({
-      model: MODEL_SONNET,
-      max_tokens: CREATE_CHAT_MAX_TOKENS,
-      system,
-      messages: msgs,
-      // Ask mode sends no tools at all, so the document cannot be changed.
-      ...(chatMode === 'ask' ? {} : { tools: [writeDocumentTool, editDocumentTool] }),
-    });
+    // Every model call in this turn is timed and its token usage added up, so slow or costly turns
+    // can be explained (how much was cached, how much was written, whether a retry happened).
+    const usage = { calls: 0, input_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, output_tokens: 0, seconds: 0 };
+
+    // stream: true -> server-sent events (same pattern as Company Policies): {type:'call'} when a
+    // model call starts (the client clears any text from an earlier call), {type:'delta', text} as the
+    // reply is written, {type:'progress', chars} while the document or edits are being written (they
+    // arrive as a tool call, which is only usable once complete), {type:'status', text}, then
+    // {type:'done', ...result} or {type:'error', message}. Everything before this point (bad request,
+    // unknown project, context budget) still answers with a normal JSON status.
+    if (streaming) {
+      res.status(200).set({
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no', // stop nginx-style proxies holding the stream back
+      });
+      res.flushHeaders();
+      streamStarted = true;
+      // Stop paying for tokens nobody will read if the browser goes away mid-answer.
+      res.on('close', () => { if (!res.writableEnded) abort.abort(); });
+    }
+
+    const callModel = async msgs => {
+      const started = Date.now();
+      const params = {
+        model: MODEL_SONNET,
+        max_tokens: CREATE_CHAT_MAX_TOKENS,
+        system,
+        messages: msgs,
+        // Ask mode sends no tools at all, so the document cannot be changed.
+        ...(chatMode === 'ask' ? {} : { tools: [writeDocumentTool, editDocumentTool] }),
+      };
+      let r;
+      if (streamStarted) {
+        send({ type: 'call', n: usage.calls + 1 });
+        const stream = client.messages.stream(params, { signal: abort.signal });
+        stream.on('text', text => send({ type: 'delta', text }));
+        let chars = 0;
+        let lastTick = 0;
+        stream.on('inputJson', partial => {
+          chars += partial.length;
+          const now = Date.now();
+          if (now - lastTick > 400) { lastTick = now; send({ type: 'progress', chars }); }
+        });
+        r = await stream.finalMessage();
+      } else {
+        r = await client.messages.create(params);
+      }
+      const secs = (Date.now() - started) / 1000;
+      const u = r.usage ?? {};
+      usage.calls += 1;
+      usage.input_tokens += u.input_tokens ?? 0;
+      usage.cache_read_tokens += u.cache_read_input_tokens ?? 0;
+      usage.cache_write_tokens += u.cache_creation_input_tokens ?? 0;
+      usage.output_tokens += u.output_tokens ?? 0;
+      usage.seconds += secs;
+      console.log(`[draftCreate] call ${usage.calls} (${chatMode}): ${secs.toFixed(1)}s, input ${u.input_tokens ?? 0} + cache read ${u.cache_read_input_tokens ?? 0} + cache write ${u.cache_creation_input_tokens ?? 0}, output ${u.output_tokens ?? 0}, stop ${r.stop_reason}`);
+      return r;
+    };
 
     let response = await callModel(history);
     let parsed = parseCreateResponse(response);
@@ -185,6 +249,7 @@ export async function createChat(req, res) {
           { role: 'user', content: `${last.content}\n\n(Reply with the change made through edit_document or write_document, or with a short question if you need more information. An empty reply is not allowed.)` },
         ];
       }
+      send({ type: 'status', text: 'That did not produce a usable change. Trying once more…' });
       response = await callModel(retryMessages);
       parsed = parseCreateResponse(response);
     }
@@ -195,12 +260,12 @@ export async function createChat(req, res) {
         : 'I did not make a change. Tell me where it should go, for example which heading it goes under, or switch to Ask if you only want an answer.';
     }
     if (parsed.truncated) {
-      return res.status(422).json({
+      return finish(422, {
         error: 'That was too long to write in one go. Ask for it in parts (for example one section at a time).',
       });
     }
 
-    res.json({
+    finish(200, {
       reply: parsed.reply || (parsed.mode === 'none' ? '' : 'Done.'),
       mode: parsed.mode,
       html: parsed.html,
@@ -208,9 +273,14 @@ export async function createChat(req, res) {
       // Edits the model sent that were unusable (e.g. an insert with no anchor); shown to the user.
       dropped: parsed.mode === 'edits' ? (parsed.reasons ?? []) : [],
       context_chars: contextChars,
+      usage: { ...usage, seconds: Math.round(usage.seconds * 10) / 10 },
     });
   } catch (err) {
+    if (abort.signal.aborted) {
+      console.log('[draftCreate] browser disconnected, model call cancelled');
+      return;
+    }
     console.error('draftCreate.chat error:', err);
-    res.status(500).json({ error: err.message });
+    finish(500, { error: err.message });
   }
 }

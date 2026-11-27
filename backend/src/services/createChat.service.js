@@ -166,7 +166,13 @@ export function buildCreateSystemPrompt({
     ? `\n\n## Current document\n(empty: nothing has been written yet)`
     : `\n\n## Current document\n<document>\n${documentHtml.trim()}\n</document>`;
 
-  return `You are a senior UK planning consultant co-writing a document with the user for the project "${projectName}"${clientName ? ` (client: ${clientName})` : ''}. Work conversationally: they tell you what to write or change, you do it, and you say briefly what you did.${docTypeBlock(docType)}${documentSection}${importsSection}${selectionSection}${sourcesSection}
+  // Two system blocks, in this order on purpose. The first holds everything that stays the same
+  // from one turn to the next (instructions, doc type, the ticked sources, rules) and is marked
+  // for prompt caching, so follow-up turns re-read the large sources block at about a tenth of the
+  // normal input price. The second holds what changes every turn (the document as it is now, the
+  // imports, the highlight). Anything that changes must stay in the second block: a change inside
+  // the first one would invalidate the cache for everything after it.
+  const stable = `You are a senior UK planning consultant co-writing a document with the user for the project "${projectName}"${clientName ? ` (client: ${clientName})` : ''}. Work conversationally: they tell you what to write or change, you do it, and you say briefly what you did.${docTypeBlock(docType)}${sourcesSection}
 
 ${chatMode === 'ask' ? ASK_MODE_RULES : `${EDIT_MODE_RULES}
 
@@ -179,6 +185,13 @@ ${EDIT_RULES}`}
 - Where a needed fact is not available, write [SOURCE REQUIRED: what is missing] in the document instead of inventing it.
 - Do not put source IDs or citations in the document itself. In your reply you may say which source you drew on, naming it in words (for example "the pre-app response"), never by its ID.
 - You may use general planning knowledge to structure and phrase the document, not to assert project facts.${useHouseStyle ? HOUSE_STYLE_BLOCK + ANTI_AI_SLOP_BLOCK : ''}`;
+
+  const variable = `${documentSection}${importsSection}${selectionSection}`.trim();
+
+  return [
+    { type: 'text', text: stable, cache_control: { type: 'ephemeral' } },
+    { type: 'text', text: variable },
+  ];
 }
 
 function cleanHtml(raw) {

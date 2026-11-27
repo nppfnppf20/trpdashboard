@@ -11,6 +11,8 @@
   import WorkbookGateModal from '$lib/components/workbook/WorkbookGateModal.svelte';
   import WorkbookConfirmModal from '$lib/components/workbook/WorkbookConfirmModal.svelte';
   import WorkbookAdvancementModal from '$lib/components/workbook/WorkbookAdvancementModal.svelte';
+  import WorkbookAgendaModal from '$lib/components/workbook/WorkbookAgendaModal.svelte';
+  import WorkbookExportModal from '$lib/components/workbook/WorkbookExportModal.svelte';
 
   export let project;
 
@@ -30,6 +32,8 @@
   let gateModalOpen = false;
   let confirmDelete = null;   // { kind: 'item' | 'gate', id, title, lines }
   let advOpen = false;
+  let agendaOpen = false;
+  let exportOpen = false;
   let flagsOpen = false;
   let toast = '';
   let toastTimer;
@@ -252,6 +256,8 @@
       <button class="btn btn-secondary btn-sm" on:click={() => (flagsOpen = true)}>
         Flags{#if flags.length}<span class="wb-flagcount">{flags.length}</span>{/if}
       </button>
+      <button class="btn btn-secondary btn-sm" on:click={() => (agendaOpen = true)}>Agenda</button>
+      <button class="btn btn-secondary btn-sm" on:click={() => (exportOpen = true)}>Export</button>
       <button class="btn btn-primary btn-sm" on:click={() => (advOpen = true)}>Add advancement</button>
     </div>
   </header>
@@ -348,6 +354,14 @@
   />
 {/if}
 
+{#if agendaOpen}
+  <WorkbookAgendaModal onClose={() => (agendaOpen = false)} />
+{/if}
+
+{#if exportOpen}
+  <WorkbookExportModal {project} {gate} {items} {refs} onClose={() => (exportOpen = false)} onDone={say} />
+{/if}
+
 {#if flagsOpen}
   <div class="wb-backdrop" on:click|self={() => (flagsOpen = false)} role="presentation">
     <div class="wb-flags" role="dialog" aria-modal="true" aria-label="Flags">
@@ -367,7 +381,7 @@
         {:else}
           <div class="wb-state">Nothing to flag right now.</div>
         {/each}
-        <p class="wb-muted">Checks overdue and unowned items, priority 1 items not started, open risks with no open action, low-scoring gate questions with nothing linked, and actions with no progress logged for two weeks.</p>
+        <p class="wb-muted">Checks overdue items, items with no owner, actions with no progress logged for two weeks, and low-scoring gate questions with nothing linked.</p>
       </div>
     </div>
   </div>

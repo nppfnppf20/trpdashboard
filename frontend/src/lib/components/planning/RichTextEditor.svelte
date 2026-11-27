@@ -32,6 +32,7 @@
   let isBold = false;
   let isItalic = false;
   let isUnderline = false;
+  let isHighlight = false;
 
   function applyContent(html) {
     return highlightBracketPlaceholders ? highlightPlaceholders(html) : html;
@@ -137,6 +138,14 @@
     isBold = document.queryCommandState('bold');
     isItalic = document.queryCommandState('italic');
     isUnderline = document.queryCommandState('underline');
+    isHighlight = isHighlighted(document.queryCommandValue('backColor'));
+  }
+
+  // queryCommandValue('backColor') gives the colour at the cursor: 'transparent' (or an empty
+  // string / rgba(0, 0, 0, 0) depending on the browser) when there is no highlight.
+  function isHighlighted(value) {
+    const v = String(value ?? '').replace(/\s/g, '').toLowerCase();
+    return !!v && v !== 'transparent' && v !== 'rgba(0,0,0,0)';
   }
 
   // ── Selection highlight ────────────────────────────────────────────────────
@@ -174,6 +183,18 @@
 
   function formatUnderline() {
     execCommand('underline');
+  }
+
+  // Yellow highlighter. The colour is stored in the document itself (an inline background-color),
+  // so it has to be a literal value, not a CSS token. It must stay yellow: the Word export turns any
+  // highlighted text into Word's yellow highlight (planningDeliverablesExport.js, inlineRunsFromNodes).
+  const HIGHLIGHT_COLOUR = '#ffff00';
+
+  function formatHighlight() {
+    const sel = document.getSelection();
+    if (!sel || sel.isCollapsed) return; // nothing selected: nothing to highlight
+    // Same button switches it off again when the selection is already highlighted.
+    execCommand('hiliteColor', isHighlight ? 'transparent' : HIGHLIGHT_COLOUR);
   }
 
   function formatHeading(level) {
@@ -333,6 +354,15 @@
         type="button"
       >
         <i class="las la-underline"></i>
+      </button>
+      <button
+        class="toolbar-btn"
+        class:active={isHighlight}
+        on:click={formatHighlight}
+        title="Highlight (yellow). Select text first. Click again to remove."
+        type="button"
+      >
+        <i class="las la-highlighter"></i>
       </button>
     </div>
 

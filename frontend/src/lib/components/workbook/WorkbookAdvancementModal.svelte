@@ -6,7 +6,7 @@
   // date: the AI never proposes a score, but you can set one here. Nothing is saved until Apply.
   import { onMount } from 'svelte';
   import { listWorkbookNotes, getWorkbookNote, deleteWorkbookNote, parseWorkbookFile, suggestWorkbookAdvancement, applyWorkbookAdvancement } from '$lib/api/workbook.js';
-  import { SOURCES, STATUSES, today, fmtLong, fmtShort } from './workbookUtils.js';
+  import { SOURCES, STATUSES, today, fmtLong, fmtShort, parentOptions } from './workbookUtils.js';
 
   export let projectId;
   export let gate = [];
@@ -131,7 +131,10 @@
     for (const n of raw.new) {
       out.push({
         kind: 'new', data: n,
-        edit: { subject: n.subject, text: n.text || '', owner: n.owner || '', priority: '', target: n.target || '' },
+        edit: {
+          subject: n.subject, text: n.text || '', owner: n.owner || '', priority: '', target: n.target || '',
+          parent_id: n.parent_id ? String(n.parent_id) : '', gate_refs: (n.gate_refs || []).join(', '),
+        },
         sugg: { target: !!n.target }, targetBasis: n.target_basis, reason: n.reason, quote: n.quote, on: true,
       });
     }
@@ -188,6 +191,9 @@
   })).filter(g => g.rows.length) : [];
   $: ticked = proposals ? proposals.filter(p => p.on).length : 0;
 
+  // "3.8, 4.1" or "G2 3.8" typed in the Gate ref box: split on spaces, commas and semicolons, dropping a leading G2.
+  const parseRefs = s => String(s || '').split(/[\s,;]+/).map(r => r.replace(/^G\d\s*/i, '')).filter(Boolean);
+
   // The operation to send for a ticked proposal, or null when there is nothing to change.
   function opFor(p) {
     const e = p.edit;
@@ -207,7 +213,7 @@
     }
     if (p.kind === 'new') {
       if (!(e.subject || '').trim()) return null;
-      return { op: 'new_item', data: { type: p.data.type, subject: e.subject.trim(), text: (e.text || '').trim(), owner: (e.owner || '').trim(), priority: Number(e.priority), target: e.target || '', gate_refs: p.data.gate_refs, parent_id: p.data.parent_id } };
+      return { op: 'new_item', data: { type: p.data.type, subject: e.subject.trim(), text: (e.text || '').trim(), owner: (e.owner || '').trim(), priority: Number(e.priority), target: e.target || '', gate_refs: parseRefs(e.gate_refs), parent_id: e.parent_id ? parseInt(e.parent_id, 10) : null } };
     }
     return { op: 'link', item_id: p.it.id, patch: p.patch };
   }
@@ -359,7 +365,7 @@
                         </label>
                         <label class="wa-ef">
                           <span class="wa-lh"><span class="wa-lab">Target date</span>{#if (p.edit.target || '') !== (p.it.target || '')}<span class="wa-prev">Previous: {p.it.target ? fmtLong(p.it.target) : 'none'}</span>{/if}</span>
-                          <input class="form-input" class:wa-ai={p.sugg.target} type="date" value={p.edit.target} on:change={e => setEdit(i, { target: e.target.value })}>
+                          <input class="form-input" class:wa-ai={p.sugg.target} class:wa-empty={!p.edit.target} type="date" value={p.edit.target} on:change={e => setEdit(i, { target: e.target.value })}>
                           {#if p.sugg.target && p.targetBasis}<span class="wa-basis">from “{p.targetBasis}”</span>{/if}
                         </label>
                       {/if}
@@ -403,16 +409,22 @@
                         </label>
                         <label class="wa-ef">
                           <span class="wa-lab">Target date</span>
-                          <input class="form-input" class:wa-ai={p.sugg.target} type="date" value={p.edit.target} on:change={e => setEdit(i, { target: e.target.value })}>
+                          <input class="form-input" class:wa-ai={p.sugg.target} class:wa-empty={!p.edit.target} type="date" value={p.edit.target} on:change={e => setEdit(i, { target: e.target.value })}>
                           {#if p.sugg.target && p.targetBasis}<span class="wa-basis">from “{p.targetBasis}”</span>{/if}
                         </label>
                       {/if}
-                      {#if p.data.gate_refs.length || p.data.parent_id}
-                        <div class="wa-ef wa-wide wa-fixed">
-                          {#if p.data.gate_refs.length}<span><span class="wa-lab">Gate ref</span> {p.data.gate_refs.join(', ')}</span>{/if}
-                          {#if p.data.parent_id}<span><span class="wa-lab">{p.data.type === 'action' ? 'Under risk' : 'Arising from'}</span> {parentLabel(p.data.parent_id)}</span>{/if}
-                        </div>
+                      {#if p.data.type === 'action' || p.data.type === 'issue'}
+                        <label class="wa-ef wa-wide">
+                          <span class="wa-lab">{p.data.type === 'action' ? 'Under risk' : 'Arising from'}</span>
+                          <select class="form-input" class:wa-ai={!!p.data.parent_id} value={p.edit.parent_id} on:change={e => setEdit(i, { parent_id: e.target.value })}>
+                            {#each parentOptions(p.data.type, items, refs) as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+                          </select>
+                        </label>
                       {/if}
+                      <label class="wa-ef">
+                        <span class="wa-lab">Gate ref</span>
+                        <input class="form-input" class:wa-ai={p.data.gate_refs.length > 0} value={p.edit.gate_refs} placeholder="e.g. 3.8" on:input={e => setEdit(i, { gate_refs: e.target.value })}>
+                      </label>
 
                     {:else}
                       {#if 'parent_id' in p.patch}<div><span class="wa-lab">Parent</span> <span class="wa-sugg">{parentLabel(p.patch.parent_id)}</span> <span class="wa-prev">Previous: {parentLabel(p.it.parent_id)}</span></div>{/if}
@@ -497,10 +509,11 @@
   .wa-lh { display: flex; justify-content: space-between; align-items: baseline; gap: 0.75rem; }
   .wa-prev { font-size: 0.6875rem; font-weight: 400; color: var(--color-slate-500); text-align: right; overflow-wrap: anywhere; }
   .wa-wide { grid-column: 1 / -1; }
-  .wa-fixed { flex-direction: row; gap: 1.5rem; flex-wrap: wrap; color: var(--color-slate-600); }
   .wa-edit :global(.form-input) { font-size: 0.8125rem; padding: 0.4rem 0.625rem; }
   /* values the AI proposed are tinted so they stand out from the ones you change yourself */
   .wa-edit :global(.form-input.wa-ai) { background: var(--color-emerald-100); border-color: var(--color-emerald-500); }
+  /* No target date: hide the "dd/mm/yyyy" text but keep the calendar button. It shows again while the field is being edited. */
+  .wa-edit :global(.form-input.wa-empty:not(:focus)::-webkit-datetime-edit) { color: transparent; }
 
   .wa-tabs { display: flex; gap: 0.25rem; }
   .wa-tab { background: var(--color-slate-50); border: 1px solid var(--color-slate-200); border-radius: var(--radius-pill); padding: 0.25rem 0.875rem; font-family: inherit; font-size: 0.78rem; font-weight: 500; color: var(--color-slate-500); cursor: pointer; }

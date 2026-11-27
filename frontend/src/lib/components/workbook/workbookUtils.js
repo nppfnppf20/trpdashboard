@@ -145,8 +145,9 @@ export function parentOptions(type, items, refs) {
   return [];
 }
 
-// Things worth a look: overdue or unowned items, priority 1 not started, open risks with no open action,
-// low-scoring gate questions with nothing linked, and actions with no progress for two weeks.
+// Things worth a look: overdue items, items with no owner, actions with no progress for two weeks, and low-scoring
+// gate questions with nothing linked. Not flagged: a missing target date, priority 1 items not started, or an open
+// risk with no open action.
 export function computeFlags(gate, items, refs) {
   const out = [];
   const t = today();
@@ -155,16 +156,9 @@ export function computeFlags(gate, items, refs) {
     const name = `${r} ${i.subject}`.trim();
     if (i.target && i.target < t) out.push({ sev: 'hi', tab: i.type, msg: `${name} was due ${fmtShort(i.target)}.` });
     if (!i.owner) out.push({ sev: 'mid', tab: i.type, msg: `${name} has no owner.` });
-    if (!i.target && i.type !== 'issue') out.push({ sev: 'lo', tab: i.type, msg: `${name} has no target date.` });
     if (i.type === 'action') {
       const last = (latestEntry(i) || {}).date || i.raised;
       if (last && (Date.parse(t) - Date.parse(last)) / 864e5 > 14) out.push({ sev: 'lo', tab: 'action', msg: `${name} has had no progress logged since ${fmtShort(last)}.` });
-    }
-    if (i.priority === 1 && i.status === 'not started') out.push({ sev: 'mid', tab: i.type, msg: `${name} is priority 1 but not started.` });
-  }
-  for (const r of items.filter(x => x.type === 'risk' && isOpen(x))) {
-    if (!items.some(a => a.type === 'action' && isOpen(a) && a.parent_id === r.id)) {
-      out.push({ sev: 'mid', tab: 'risk', msg: `${refs[r.id] || ''} ${r.subject} is an open risk with no open action.`.trim() });
     }
   }
   for (const g of gate.filter(x => x.score <= 2)) {

@@ -328,6 +328,9 @@ function inlineRunsFromNodes(nodes, base = {}) {
         xml += inlineRunsFromNodes(node.childNodes, { ...base, italic: true });
       } else if (tag === 'u') {
         xml += inlineRunsFromNodes(node.childNodes, { ...base, underline: true });
+      } else if (tag === 'mark' || (tag === 'span' && hasHighlightColour(node))) {
+        // Text highlighted with the editor's highlighter button (an inline background colour).
+        xml += inlineRunsFromNodes(node.childNodes, { ...base, highlight: true });
       } else if (tag === 'span' && node.classList.contains('draft-placeholder')) {
         // "[...]" placeholder markers (see highlightPlaceholders) — Word's
         // highlighter-pen run property, so it looks the same as on screen.
@@ -338,6 +341,12 @@ function inlineRunsFromNodes(nodes, base = {}) {
     }
   });
   return xml;
+}
+
+// A span the editor's highlighter made: an inline background colour that is not "none".
+function hasHighlightColour(el) {
+  const bg = (el.style?.backgroundColor ?? '').replace(/\s/g, '').toLowerCase();
+  return !!bg && bg !== 'transparent' && bg !== 'rgba(0,0,0,0)';
 }
 
 function run(text, fmt = {}) {

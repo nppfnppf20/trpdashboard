@@ -232,6 +232,20 @@
   // Bumped on each new request and on cancel, so a late response is ignored.
   let seq = 0;
 
+  // What the AI is doing right now, shown as a live bubble in the chat while a request is out:
+  // the reply as it is written, then a character count while the document or edits are written
+  // (they arrive as one tool call, so the document itself still changes only when it is finished).
+  let live = { text: '', chars: 0, status: '' };
+  const resetLive = () => { live = { text: '', chars: 0, status: '' }; };
+  const streamTo = mySeq => event => {
+    if (mySeq !== seq) return;
+    if (event.type === 'call') live = { text: '', chars: 0, status: live.status };
+    else if (event.type === 'delta') live = { ...live, text: live.text + event.text, status: '' };
+    else if (event.type === 'progress') live = { ...live, chars: event.chars };
+    else if (event.type === 'status') live = { ...live, status: event.text };
+    scrollChat();
+  };
+
   const apiMessages = () => messages.filter(m => m.kind !== 'error' && m.kind !== 'info').map(m => ({ role: m.role, content: m.content }));
 
   async function scrollChat() {
@@ -342,6 +356,7 @@
             selection: sel ? { quoted_text: sel.quotedText, block_ids: sel.blockIds } : null,
             imports: importedContext.map(c => ({ title: c.title, prompt: c.prompt })),
             mode: chatMode,
+            onEvent: streamTo(mySeq),
           });
           if (mySeq !== seq) return;
           return applyResult(retry, baseHtml, sel, 1, mySeq);
@@ -379,6 +394,7 @@
     input = '';
     clearSelection();
     sending = true;
+    resetLive();
     aiBar = { loading: true, warning: null, originalHtml: baseHtml };
     scrollChat();
 
@@ -391,6 +407,7 @@
         selection: sel ? { quoted_text: sel.quotedText, block_ids: sel.blockIds } : null,
         imports: importedContext.map(c => ({ title: c.title, prompt: c.prompt })),
         mode: chatMode,
+        onEvent: streamTo(mySeq),
       });
       if (mySeq !== seq) return;
       await applyResult(result, baseHtml, sel, 0, mySeq);
@@ -402,7 +419,7 @@
       sendError = err.message;
       aiBar = null;
     } finally {
-      if (mySeq === seq) sending = false;
+      if (mySeq === seq) { sending = false; resetLive(); }
       scrollChat();
     }
   }
@@ -628,6 +645,19 @@
             {/if}
           </div>
         {/each}
+        {#if sending}
+          <div class="cd-msg cd-msg--assistant">
+            <div class="cd-bubble cd-bubble--ai cd-bubble--live" aria-live="polite">
+              {#if live.text}<p>{@html renderReply(live.text, {}, { inlineCitations: false })}</p>{/if}
+              <p class="cd-note">
+                <i class="las la-spinner la-spin"></i>
+                {#if live.status}{live.status}
+                {:else if live.chars}Writing the {chatMode === 'ask' ? 'answer' : 'changes'}… {live.chars.toLocaleString('en-GB')} characters so far.
+                {:else}Thinking…{/if}
+              </p>
+            </div>
+          </div>
+        {/if}
       </div>
 
       {#if needsPolicies && !policiesTicked}
