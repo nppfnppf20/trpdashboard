@@ -37,6 +37,58 @@ Reply with only JSON of this shape, no commentary:
  "links":[{"item_id":<item id>,"parent_id":<id or null>,"add_gate_refs":["3.7"],"reason":"...","quote":"..."}]}
 Omit optional keys you are not changing.`;
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Status report: the management summary paragraph.
+//
+// The model only restates the lists it is given. It never rates anything: RAG ratings, trends and risk judgements
+// are the team's, so the prompt forbids them.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const SUMMARY_PROMPT = `You write parts of a client project status report for a UK planning consultancy. You get, for one reporting period: the activities achieved, the tasks still outstanding, and the open issues. You return a management summary paragraph and each of the three lists reworded so it reads properly in a report.
+
+Use common sense about who reads this. The report goes to the client and others who were NOT in the meeting or conversation a task came from, and it is read later. Task and issue titles are written by the team for themselves and often lean on that context: "following this meeting", "after the call", "as discussed", "today", "tomorrow", "next week", "see above", "we", "our", "this". Remove or reword anything that only makes sense inside that conversation, so every line stands on its own. Never guess what such a reference meant, and never put in a meeting name, person or date that was not given. Example: "Review dashboard structure with critical eye following this meeting" becomes "Dashboard structure reviewed" when it is achieved, and "Review dashboard structure critically" when it is outstanding.
+
+The input is JSON. "achieved" items are {"title","status","update"}; "outstanding" and "issues" items are {"title"}. A title is a task or problem name written as an instruction or a note, for example "Share meeting transcript with Josh Rogers". "update" is the latest progress note, if any.
+
+Reword each list. Return exactly one line per input item, in the same order and the same count:
+- "achieved": past tense, saying what happened, with the thing that was done first where it reads naturally. "Share meeting transcript with Josh Rogers" (completed) becomes "Meeting transcript shared with Josh Rogers". "Draft site comparison" becomes "Site comparison drafted". Never tack "completed" onto the end. If status is "completed", say it was done. If it is not completed, say only the progress the update states and never say it was finished. If the update gives the outcome, fold it into the one line.
+- "outstanding": still to do. Keep it as a task, an instruction or a plain noun phrase, cleaned up as above. Not past tense.
+- "issues": a plain statement of the problem, cleaned up as above.
+- Keep names of people, sites, documents and places exactly as written. Sentence case, no trailing full stop. Do not add dates, owners or any fact that is not in the item.
+
+The management summary (the "summary" string):
+- One short paragraph, three to five sentences, telling the client what has happened and what is still outstanding. It must make sense to someone who was not in any of the meetings.
+- Outstanding tasks are written as instructions. Refer to them in natural wording as still to do.
+- Use only the facts given. Never invent activities, dates, names, causes, reasons or progress.
+- Do not rate or judge. No red, amber or green, no "on track", "at risk", "delayed" or "behind", no forecasts and no reassurance.
+- Do not mention risks or budget. Mention an issue only if one is listed, in plain words.
+- Group related items rather than reading the lists back one by one. Plain English, no bullet points, no headings, no em dashes. If a list is empty, say nothing about it.
+
+Reply with only JSON: {"summary":"...","achieved":["..."],"outstanding":["..."],"issues":["..."]}`;
+
+export async function writeStatusSummary({ periodStart, periodEnd, achieved, outstanding, issues }) {
+  const content = `REPORTING PERIOD: ${periodStart || 'not given'} to ${periodEnd || 'not given'}
+
+${JSON.stringify({ achieved, outstanding, issues })}`;
+
+  const raw = await callClaude(SUMMARY_PROMPT + ANTI_AI_SLOP_BLOCK, content, undefined, 2500);
+  const parsed = extractJson(raw);
+  const summary = noEmDash(String(parsed?.summary || '').trim());
+  if (!summary) throw new Error('The summary came back empty. Try again.');
+  // A reworded list is only used when it has exactly one line per input item; otherwise the page keeps its own wording.
+  const same = (got, sent) => {
+    if (!Array.isArray(got) || got.length !== sent.length) return [];
+    const lines = got.map(x => noEmDash(String(x || '').trim()));
+    return lines.every(Boolean) ? lines : [];
+  };
+  return {
+    summary,
+    achieved: same(parsed.achieved, achieved),
+    outstanding: same(parsed.outstanding, outstanding),
+    issues: same(parsed.issues, issues),
+  };
+}
+
 function extractJson(raw) {
   const text = String(raw || '').trim();
   try { return JSON.parse(text); } catch { /* fall through */ }

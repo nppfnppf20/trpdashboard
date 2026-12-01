@@ -1,6 +1,6 @@
 import { pool } from '../db.js';
 import { parseFile } from '../services/parser.service.js';
-import { suggestWorkbookUpdates } from '../services/workbook.service.js';
+import { suggestWorkbookUpdates, writeStatusSummary } from '../services/workbook.service.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Project Workbook: gate questions, risks / actions / issues / decisions,
@@ -14,7 +14,8 @@ const STATUSES = ['not started', 'in progress', 'completed'];
 const GATE_SELECT = `id, project_id, gate, ref, section, section_title, sort_order, question, owner, score, comment`;
 const ITEM_SELECT = `id, project_id, item_type AS type, seq, subject, body AS text,
   to_char(raised_on, 'YYYY-MM-DD') AS raised, to_char(target_on, 'YYYY-MM-DD') AS target,
-  owner, priority, status, update_text AS "update", gate_refs, parent_id`;
+  owner, priority, status, update_text AS "update", gate_refs, parent_id,
+  to_char(updated_at, 'YYYY-MM-DD') AS updated`;   // last change; the status report uses it as the completed date for a completed action
 const PROGRESS_SELECT = `id, item_id, to_char(entry_date, 'YYYY-MM-DD') AS date, source, body AS text`;
 
 const isoDate = v => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
@@ -483,6 +484,31 @@ export async function suggestAdvancement(req, res) {
   }
 }
 
+// Status report: write the management summary paragraph from lists the page has already worked out. Nothing is read
+// from or written to the database; the model only restates the lists it is sent, and never rates anything.
+export async function draftStatusSummary(req, res) {
+  const projectId = pid(req, res); if (projectId == null) return;
+  try {
+    // achieved arrives as { title, status, update } objects so the model can word each one correctly
+    const achieved = (Array.isArray(req.body?.achieved) ? req.body.achieved : []).slice(0, 60)
+      .map(a => ({ title: str(a?.title).trim().slice(0, 300), status: STATUSES.includes(a?.status) ? a.status : '', update: str(a?.update).trim().slice(0, 400) }))
+      .filter(a => a.title);
+    // outstanding and issues arrive as { title } objects (a bare string is accepted too)
+    const titles = v => (Array.isArray(v) ? v : []).slice(0, 60)
+      .map(x => ({ title: str(typeof x === 'string' ? x : x?.title).trim().slice(0, 300) })).filter(x => x.title);
+    const outstanding = titles(req.body?.outstanding);
+    const issues = titles(req.body?.issues);
+    if (!achieved.length && !outstanding.length) return res.status(400).json({ error: 'There is nothing achieved or outstanding to summarise.' });
+    res.json(await writeStatusSummary({
+      periodStart: isoDate(req.body?.period_start) || '', periodEnd: isoDate(req.body?.period_end) || '',
+      achieved, outstanding, issues,
+    }));
+  } catch (err) {
+    console.error('workbook.draftStatusSummary error:', err);
+    res.status(500).json({ error: err.message || 'Failed to write the summary' });
+  }
+}
+
 // Apply the ticked proposals in one transaction. Ops come from the client but every id is re-checked against the project.
 export async function applyAdvancement(req, res) {
   const projectId = pid(req, res); if (projectId == null) return;
@@ -580,5 +606,109 @@ export async function applyAdvancement(req, res) {
     res.status(500).json({ error: err.message });
   } finally {
     client.release();
+  }
+}
+
+// ── Saved status reports ─────────────────────────────────────────────────────
+// A report is the popup's own JSON, kept as is. period_start / period_end / rag_current are copied out for the list.
+// sent_at / sent_to are set only by "mark as sent", never by saving.
+
+const REPORT_META = `id, project_id, to_char(period_start, 'YYYY-MM-DD') AS period_start, to_char(period_end, 'YYYY-MM-DD') AS period_end,
+  rag_current, sent_at, sent_to, created_at, updated_at`;
+
+// The draft's "auto" map is only bookkeeping for Fill from notes, so it is not stored. Size is capped.
+function reportData(body) {
+  const d = body && typeof body.data === 'object' && body.data ? { ...body.data } : null;
+  if (!d) return null;
+  delete d.auto;
+  const json = JSON.stringify(d);
+  return json.length > 200000 ? null : json;
+}
+
+export async function listStatusReports(req, res) {
+  const projectId = pid(req, res); if (projectId == null) return;
+  try {
+    const { rows } = await pool.query(
+      `SELECT ${REPORT_META} FROM public.workbook_status_reports WHERE project_id = $1 ORDER BY period_end DESC NULLS LAST, id DESC`, [projectId]);
+    res.json({ reports: rows });
+  } catch (err) {
+    console.error('workbook.listStatusReports error:', err);
+    res.status(500).json({ error: err.message });
+  }
+}
+
+export async function getStatusReport(req, res) {
+  const id = intOrNull(req.params.id);
+  if (id == null) return res.status(400).json({ error: 'Invalid id' });
+  try {
+    const { rows: [row] } = await pool.query(`SELECT ${REPORT_META}, data FROM public.workbook_status_reports WHERE id = $1`, [id]);
+    if (!row) return res.status(404).json({ error: 'Report not found' });
+    res.json(row);
+  } catch (err) {
+    console.error('workbook.getStatusReport error:', err);
+    res.status(500).json({ error: err.message });
+  }
+}
+
+// Create a report, or update it when the body names an existing id of this project.
+export async function saveStatusReport(req, res) {
+  const projectId = pid(req, res); if (projectId == null) return;
+  const data = reportData(req.body);
+  if (!data) return res.status(400).json({ error: 'The report is missing or too large to save' });
+  const start = isoDate(req.body.data.periodStart);
+  const end = isoDate(req.body.data.periodEnd);
+  const rag = ['High', 'Medium', 'Low'].includes(req.body.data.ragCurrent) ? req.body.data.ragCurrent : '';
+  const userId = req.user?.id ?? null;
+  try {
+    const existing = intOrNull(req.body.id);
+    if (existing != null) {
+      const { rows: [row] } = await pool.query(
+        `UPDATE public.workbook_status_reports
+         SET period_start = $3::date, period_end = $4::date, rag_current = $5, data = $6::jsonb, updated_by = $7, updated_at = now()
+         WHERE id = $1 AND project_id = $2 RETURNING ${REPORT_META}`,
+        [existing, projectId, start, end, rag, data, userId]);
+      if (row) return res.json(row);   // not found falls through and saves as a new report
+    }
+    const { rows: [row] } = await pool.query(
+      `INSERT INTO public.workbook_status_reports (project_id, period_start, period_end, rag_current, data, created_by, updated_by)
+       VALUES ($1, $2::date, $3::date, $4, $5::jsonb, $6, $6) RETURNING ${REPORT_META}`,
+      [projectId, start, end, rag, data, userId]);
+    res.status(201).json(row);
+  } catch (err) {
+    console.error('workbook.saveStatusReport error:', err);
+    res.status(500).json({ error: err.message });
+  }
+}
+
+// Record that a saved report was sent (now, or the date given) and to whom, or clear it again with sent: false.
+export async function markStatusReportSent(req, res) {
+  const id = intOrNull(req.params.id);
+  if (id == null) return res.status(400).json({ error: 'Invalid id' });
+  try {
+    const clear = req.body?.sent === false;
+    const when = isoDate(req.body?.sent_on);
+    const { rows: [row] } = await pool.query(
+      `UPDATE public.workbook_status_reports
+       SET sent_at = CASE WHEN $2::boolean THEN NULL ELSE COALESCE($3::date::timestamptz, now()) END,
+           sent_to = CASE WHEN $2::boolean THEN '' ELSE $4::text END
+       WHERE id = $1 RETURNING ${REPORT_META}`,
+      [id, clear, when, str(req.body?.sent_to).trim().slice(0, 300)]);
+    if (!row) return res.status(404).json({ error: 'Report not found' });
+    res.json(row);
+  } catch (err) {
+    console.error('workbook.markStatusReportSent error:', err);
+    res.status(500).json({ error: err.message });
+  }
+}
+
+export async function deleteStatusReport(req, res) {
+  const id = intOrNull(req.params.id);
+  if (id == null) return res.status(400).json({ error: 'Invalid id' });
+  try {
+    await pool.query(`DELETE FROM public.workbook_status_reports WHERE id = $1`, [id]);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('workbook.deleteStatusReport error:', err);
+    res.status(500).json({ error: err.message });
   }
 }

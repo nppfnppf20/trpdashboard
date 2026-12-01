@@ -2,6 +2,7 @@
   // One table for risks, actions, issues or decisions. Edits are reported through onChange so the page owns the data.
   import { fmtShort, isOpen, isOverdue, latestEntry, linkCounts, parentOptions, autosize } from './workbookUtils.js';
   import { STATUSES } from './workbookUtils.js';
+  import { terms } from './workbookTerms.js';
 
   export let type = 'action';
   export let gate = [];
@@ -93,7 +94,7 @@
         <th class="wt-w-owner">{type === 'decision' ? 'Taken by' : 'Owner'}</th>
         {#if type !== 'decision'}<th class="wt-w-pri">Pri</th><th class="wt-w-status">Status</th>{/if}
         <th class="wt-w-update">{LABEL[type].update}</th>
-        <th class="wt-w-gate">Gate ref</th>
+        <th class="wt-w-gate">{$terms.ref}</th>
         {#if hasParent}<th class="wt-w-parent">{type === 'action' ? 'Under risk' : 'Arising from'}</th>{/if}
         <th class="wt-w-links">Linked with</th>
         <th class="wt-w-del">Delete</th>
@@ -145,7 +146,7 @@
                 <textarea class="wt-cell" rows="1" use:autosize={it.update} value={it.update} on:change={e => text(it, 'update', e)} aria-label={LABEL[type].update}></textarea>
               {/if}
             </td>
-            <td><input class="wt-cell" value={(it.gate_refs || []).join(', ')} placeholder="e.g. 3.8" on:change={e => refsField(it, e)} aria-label="Gate refs"></td>
+            <td><input class="wt-cell" value={(it.gate_refs || []).join(', ')} placeholder="e.g. 3.8" on:change={e => refsField(it, e)} aria-label={$terms.refs}></td>
             {#if hasParent}
               <td>
                 <select class="wt-cell wt-select" on:change={e => parent(it, e)} aria-label="Parent">

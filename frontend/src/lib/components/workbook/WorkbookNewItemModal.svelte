@@ -1,6 +1,7 @@
 <script>
   // Form for the "+ Add risk / action / issue / decision" buttons.
   import { TYPE_LABEL, parentOptions, today } from './workbookUtils.js';
+  import { terms } from './workbookTerms.js';
 
   export let type = 'action';
   export let gate = [];
@@ -65,9 +66,9 @@
 
     <div class="wn-body">
       <label class="wn-field">
-        <span class="form-label">Gate question</span>
+        <span class="form-label">{$terms.One}</span>
         <select class="form-input" bind:value={gateRef}>
-          <option value="">Not linked to a gate question</option>
+          <option value="">Not linked to a {$terms.one}</option>
           {#each sortedGate as g (g.id)}
             <option value={g.ref}>{g.ref} · {g.question.length > 90 ? g.question.slice(0, 90) + '…' : g.question}</option>
           {/each}

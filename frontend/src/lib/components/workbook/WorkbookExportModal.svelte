@@ -1,6 +1,7 @@
 <script>
   // Export from the workbook: choose what to export and the format it is saved in. More options can be added in
   // workbookExportOptions.js and they appear here, each with the formats it supports.
+  // Uses the shared dialog styles (dialogs.css); the option and format pickers are the only local styling.
   import { EXPORT_OPTIONS, EXPORT_FORMATS } from '$lib/services/workbookExportOptions.js';
 
   export let project = null;
@@ -39,16 +40,16 @@
 
 <svelte:window on:keydown={onKey} />
 
-<div class="we-backdrop" on:click|self={() => !busy && onClose()} role="presentation">
-  <div class="we-modal" role="dialog" aria-modal="true" aria-label="Export">
-    <div class="we-head">
-      <h2>Export</h2>
-      <button class="btn btn-secondary btn-sm" on:click={onClose} disabled={busy}>Close</button>
+<div class="dialog-backdrop" on:click|self={() => !busy && onClose()} role="presentation">
+  <div class="dialog dialog-sm" role="dialog" aria-modal="true" aria-label="Export">
+    <div class="dialog-header">
+      <h3 class="dialog-title">Export</h3>
+      <button class="dialog-close" type="button" aria-label="Close" on:click={onClose} disabled={busy}>&times;</button>
     </div>
 
-    <div class="we-body">
+    <div class="dialog-body">
       <fieldset class="we-set">
-        <legend>What to export</legend>
+        <legend class="form-label">What to export</legend>
         {#each EXPORT_OPTIONS as o (o.id)}
           <label class="we-option" class:on={option === o.id}>
             <input type="radio" name="export-option" value={o.id} bind:group={option}>
@@ -58,7 +59,7 @@
       </fieldset>
 
       <fieldset class="we-set">
-        <legend>Format</legend>
+        <legend class="form-label">Format</legend>
         <div class="we-formats">
           {#each current.formats as f (f)}
             <label class="we-format" class:on={format === f}>
@@ -68,30 +69,27 @@
         </div>
       </fieldset>
 
-      {#if error}<div class="we-error">{error}</div>{/if}
+      {#if error}<div class="alert alert-error">{error}</div>{/if}
     </div>
 
-    <div class="we-foot">
-      <button class="btn btn-primary btn-sm" on:click={run} disabled={busy}>{busy ? 'Exporting…' : 'Export'}</button>
+    <div class="dialog-footer">
+      <span></span>
+      <div class="dialog-actions">
+        <button class="btn btn-primary" type="button" on:click={run} disabled={busy}>{busy ? 'Exporting…' : 'Export'}</button>
+      </div>
     </div>
   </div>
 </div>
 
 <style>
-  .we-backdrop { position: fixed; inset: 0; background: var(--overlay-bg); display: flex; align-items: center; justify-content: center; z-index: 2100; padding: 1rem; }
-  .we-modal { background: var(--color-white); border-radius: var(--radius-lg); width: min(32rem, 100%); max-height: 90vh; display: flex; flex-direction: column; box-shadow: var(--shadow-modal); overflow: hidden; }
-  .we-head { display: flex; justify-content: space-between; align-items: center; padding: 1rem 1.5rem; border-bottom: 1px solid var(--color-slate-200); }
-  .we-head h2 { margin: 0; font-size: 1.05rem; font-weight: 600; color: var(--color-slate-800); }
-  .we-body { padding: 1.25rem 1.5rem; display: flex; flex-direction: column; gap: 1.25rem; overflow: auto; }
-  .we-set { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; }
-  .we-set legend { padding: 0; margin-bottom: 0.5rem; font-size: 0.78rem; font-weight: 600; color: var(--color-slate-500); }
-  .we-option { display: flex; gap: 0.625rem; align-items: flex-start; padding: 0.75rem 0.875rem; border: 1px solid var(--color-slate-200); border-radius: var(--radius-md); cursor: pointer; font-size: 0.875rem; color: var(--color-slate-700); }
-  .we-option.on { border-color: var(--color-primary-600); background: var(--color-primary-50); }
+  .we-set { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+  .we-set legend { padding: 0; margin-bottom: var(--space-2); }
+  .we-option, .we-format { display: flex; gap: var(--space-3); align-items: flex-start; border: 1px solid var(--color-slate-200); border-radius: var(--radius-md); cursor: pointer; font-size: var(--font-size-sm); color: var(--color-slate-700); }
+  .we-option { padding: var(--space-3); }
+  .we-format { align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4); }
+  .we-option.on, .we-format.on { border-color: var(--color-primary-600); background: var(--color-primary-50); }
+  .we-format.on { color: var(--color-primary-700); font-weight: 600; }
   .we-option strong { display: block; color: var(--color-slate-900); }
-  .we-desc { display: block; margin-top: 0.125rem; font-size: 0.8rem; color: var(--color-slate-500); line-height: 1.4; }
-  .we-formats { display: flex; gap: 0.5rem; }
-  .we-format { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 1rem; border: 1px solid var(--color-slate-200); border-radius: var(--radius-md); cursor: pointer; font-size: 0.875rem; color: var(--color-slate-700); }
-  .we-format.on { border-color: var(--color-primary-600); background: var(--color-primary-50); color: var(--color-primary-700); font-weight: 600; }
-  .we-error { font-size: 0.8rem; color: var(--color-red-600); background: var(--color-red-50); border: 1px solid var(--color-red-200); border-radius: var(--radius-sm); padding: 0.5rem 0.75rem; }
-  .we-foot { display: flex; justify-content: flex-end; padding: 0.875rem 1.5rem; border-top: 1px solid var(--color-slate-200); }
+  .we-desc { display: block; margin-top: 0.125rem; font-size: var(--font-size-xs); color: var(--color-slate-500); line-height: 1.4; }
+  .we-formats { display: flex; gap: var(--space-2); }
 </style>

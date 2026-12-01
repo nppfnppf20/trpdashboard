@@ -18,6 +18,12 @@ import {
   deleteNote,
   suggestAdvancement,
   applyAdvancement,
+  draftStatusSummary,
+  listStatusReports,
+  getStatusReport,
+  saveStatusReport,
+  markStatusReportSent,
+  deleteStatusReport,
 } from '../controllers/workbook.controller.js';
 
 const router = express.Router();
@@ -46,5 +52,15 @@ router.delete('/notes/:id', deleteNote);
 // Add advancement: draft proposals from a note, then apply the ticked ones
 router.post('/projects/:projectId/advancements/suggest', analysisLimiter, suggestAdvancement);
 router.post('/projects/:projectId/advancements/apply', applyAdvancement);
+
+// Status report: the AI writes the management summary paragraph from the lists the page sends
+router.post('/projects/:projectId/status-summary', analysisLimiter, draftStatusSummary);
+
+// Saved status reports, with when each was last sent
+router.get('/projects/:projectId/status-reports', listStatusReports);
+router.post('/projects/:projectId/status-reports', saveStatusReport);
+router.get('/status-reports/:id', getStatusReport);
+router.put('/status-reports/:id/sent', markStatusReportSent);
+router.delete('/status-reports/:id', deleteStatusReport);
 
 export default router;

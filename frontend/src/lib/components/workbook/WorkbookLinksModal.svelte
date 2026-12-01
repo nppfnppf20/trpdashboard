@@ -2,7 +2,8 @@
   // "Linked with" popup: everything attached to a gate question or to a risk / action / issue, grouped by type.
   // Groups fold away, a + beside each heading adds a new linked row, statuses can be changed here, and an action's
   // progress log opens in place.
-  import { LK, LINK_ORDER, STATUSES, SOURCES, linksOf, addTypesFor, sortedLog, fmtShort, today, isOpen } from './workbookUtils.js';
+  import { terms } from './workbookTerms.js';
+  import { lk, LINK_ORDER, STATUSES, SOURCES, linksOf, addTypesFor, sortedLog, fmtShort, today, isOpen } from './workbookUtils.js';
 
   export let gate = [];
   export let items = [];
@@ -26,7 +27,7 @@
   let body;
 
   $: owner = kind === 'gate' ? gate.find(g => g.id === id) : items.find(i => i.id === id);
-  $: name = !owner ? '' : kind === 'gate' ? `Gate ${owner.ref}` : `${refs[owner.id] || ''} ${owner.subject}`.trim();
+  $: name = !owner ? '' : kind === 'gate' ? `${$terms.One} ${owner.ref}` : `${refs[owner.id] || ''} ${owner.subject}`.trim();
   $: links = linksOf(gate, items, kind, id);
   $: addTypes = addTypesFor(items, kind, id);
   $: groups = LINK_ORDER.filter(t => links[t].length || addTypes.includes(t)).map(t => ({ type: t, rows: links[t], canAdd: addTypes.includes(t) }));
@@ -81,7 +82,7 @@
     return s === 'completed' ? 'badge-select-completed' : s === 'in progress' ? 'badge-select-client-review' : 'badge-select-pending';
   }
   const scoreClass = n => (n <= 1 ? 'pill-danger' : n <= 3 ? 'pill-warning' : 'pill-success');
-  const heading = t => LK[t][1][0].toUpperCase() + LK[t][1].slice(1);
+  const heading = t => lk(t)[1][0].toUpperCase() + lk(t)[1].slice(1);
   function onKey(e) { if (e.key === 'Escape') onClose(); }
 </script>
 

@@ -1,6 +1,7 @@
 <script>
   // Stage gate questions: score, owner and comments, with a Linked with column that opens the popup.
   import { linkCounts, autosize } from './workbookUtils.js';
+  import { terms } from './workbookTerms.js';
 
   export let gate = [];
   export let items = [];
@@ -41,18 +42,18 @@
 </script>
 
 <div class="wg-bar">
-  <button class="btn btn-primary btn-sm" on:click={onAdd}>+ Add gate question</button>
+  <button class="btn btn-primary btn-sm" on:click={onAdd}>+ {$terms.add}</button>
 </div>
 
 {#if !gate.length}
-  <div class="wg-empty">No gate questions yet for this project. Add the first one above.</div>
+  <div class="wg-empty">No {$terms.many} yet for this project. Add the first one above.</div>
 {:else}
   <div class="table-wrapper wg-wrap">
     <table class="wg-table">
       <thead>
         <tr>
           <th class="wg-ref-col">Ref</th>
-          <th class="wg-left">Gate question</th>
+          <th class="wg-left">{$terms.One}</th>
           <th class="wg-w-owner">Responsible</th>
           <th class="wg-w-score">1 to 5</th>
           <th class="wg-w-comment wg-left">Comments / evidence</th>

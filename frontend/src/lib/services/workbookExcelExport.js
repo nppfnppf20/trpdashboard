@@ -6,7 +6,9 @@
 import PizZip from 'pizzip';
 import fileSaver from 'file-saver';
 import { buildExportFilename } from './exportFilename.js';
+import { get } from 'svelte/store';
 import { isOpen, sortedLog, linkCounts } from '../components/workbook/workbookUtils.js';
+import { terms } from '../components/workbook/workbookTerms.js';
 
 const { saveAs } = fileSaver;
 
@@ -74,13 +76,14 @@ function ordered(items, type) {
 }
 
 function sheetsFor(gate, items, refs) {
+  const W = get(terms);   // "Stage gate" or "Subject", as chosen on the workbook page
   const parentOf = i => { const p = items.find(x => x.id === i.parent_id); return p ? `${refs[p.id] || ''} ${p.subject}`.trim() : ''; };
   const progress = i => sortedLog(i).map(e => `${e.date}: ${e.text}`).join('\n');
 
   const gateSheet = {
-    name: 'Stage gate',
+    name: W.tab,
     columns: [
-      { title: 'Ref', width: 8 }, { title: 'Section', width: 26 }, { title: 'Gate question', width: 60 }, { title: 'Responsible', width: 16 },
+      { title: 'Ref', width: 8 }, { title: 'Section', width: 26 }, { title: W.One, width: 60 }, { title: 'Responsible', width: 16 },
       { title: 'Score (0 to 5)', width: 10, kind: 'mid' }, { title: 'Comments / evidence', width: 60 }, { title: 'Linked with', width: 28 },
     ],
     rows: gate.slice().sort((a, b) => a.sort_order - b.sort_order || a.id - b.id)
@@ -95,7 +98,7 @@ function sheetsFor(gate, items, refs) {
       ...(type !== 'decision' ? [{ title: 'Target', width: 12 }] : []),
       { title: type === 'decision' ? 'Taken by' : 'Owner', width: 16 },
       ...(type !== 'decision' ? [{ title: 'Pri', width: 6, kind: 'mid' }, { title: 'Status', width: 13 }] : []),
-      { title: labels.update, width: 60 }, { title: 'Gate ref', width: 10 },
+      { title: labels.update, width: 60 }, { title: W.ref, width: 10 },
       ...(extra ? [{ title: extra.title, width: 36 }] : []),
       { title: 'Linked with', width: 28 },
     ],

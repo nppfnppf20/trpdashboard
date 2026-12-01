@@ -19,7 +19,7 @@ export const EXPORT_OPTIONS = [
   {
     id: 'all_tables',
     label: 'All workbook tables',
-    description: 'The stage gate, risks, actions, issues and decisions tables, each on its own sheet with the same columns as on screen.',
+    description: 'The stage gate (or subject), risks, actions, issues and decisions tables, each on its own sheet with the same columns as on screen.',
     formats: ['xlsx'],
   },
 ];

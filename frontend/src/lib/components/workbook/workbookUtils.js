@@ -1,5 +1,7 @@
 // @ts-nocheck
 // Shared constants and pure helpers for the Project Workbook (Beta) page.
+import { get } from 'svelte/store';
+import { terms } from './workbookTerms.js';
 
 export const STATUSES = ['not started', 'in progress', 'completed'];
 export const SOURCES = ['Note', 'Meeting notes', 'Email', 'Phone call', 'Site visit'];
@@ -40,7 +42,10 @@ export function fmtLong(iso) {
   return isNaN(d) ? iso : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
-export const typeLabelPlural = t => (LK[t] ? LK[t][1] : t + 's');
+// Singular and plural wording for a link type. Gate refs follow the workbook mode ("gate refs" or "subject refs").
+export const lk = t => (t === 'gate' ? [get(terms).refOne, get(terms).refMany] : LK[t]);
+
+export const typeLabelPlural = t => (LK[t] ? lk(t)[1] : t + 's');
 
 // Svelte action: grow a textarea to fit its text. Pass the bound value so it refits when the value changes.
 export function autosize(node, _value) {
@@ -133,7 +138,7 @@ export function addTypesFor(items, kind, id) {
 
 export function linkCounts(gate, items, kind, id) {
   const l = linksOf(gate, items, kind, id);
-  return LINK_ORDER.filter(t => l[t].length).map(t => ({ type: t, count: l[t].length, label: `${l[t].length} ${LK[t][l[t].length === 1 ? 0 : 1]}` }));
+  return LINK_ORDER.filter(t => l[t].length).map(t => ({ type: t, count: l[t].length, label: `${l[t].length} ${lk(t)[l[t].length === 1 ? 0 : 1]}` }));
 }
 
 // Parent choices for the Parent dropdown / new-item form.
@@ -148,7 +153,7 @@ export function parentOptions(type, items, refs) {
 // Things worth a look: overdue items, items with no owner, actions with no progress for two weeks, and low-scoring
 // gate questions with nothing linked. Not flagged: a missing target date, priority 1 items not started, or an open
 // risk with no open action.
-export function computeFlags(gate, items, refs) {
+export function computeFlags(gate, items, refs, wording = get(terms)) {
   const out = [];
   const t = today();
   for (const i of items.filter(x => x.type !== 'decision' && isOpen(x))) {
@@ -163,7 +168,7 @@ export function computeFlags(gate, items, refs) {
   }
   for (const g of gate.filter(x => x.score <= 2)) {
     const hasAction = linksOf(gate, items, 'gate', g.id).action.some(isOpen);
-    if (!hasAction) out.push({ sev: 'mid', tab: 'gate', msg: `Gate question ${g.ref} scores ${g.score} and has no open action linked to it.` });
+    if (!hasAction) out.push({ sev: 'mid', tab: 'gate', msg: `${wording.One} ${g.ref} scores ${g.score} and has no open action linked to it.` });
   }
   const order = { hi: 0, mid: 1, lo: 2 };
   return out.sort((a, b) => order[a.sev] - order[b.sev]);

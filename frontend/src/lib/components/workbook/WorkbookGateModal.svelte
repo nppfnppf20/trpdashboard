@@ -1,5 +1,6 @@
 <script>
-  // Form for "+ Add gate question": pick the section (stage) it belongs to, or start a new one.
+  // Form for "+ Add gate question" (or "+ Add subject"): pick the section it belongs to, or start a new one.
+  import { terms } from './workbookTerms.js';
   export let gate = [];
   export let gateNo = 2;
   export let onSubmit = async () => {};   // ({ gate, ref, section, section_title, question, owner, score, comment })
@@ -74,11 +75,11 @@
 <svelte:window on:keydown={onKey} />
 
 <div class="wq-backdrop" on:click|self={() => !saving && onClose()} role="presentation">
-  <form class="wq-modal" on:submit={submit} aria-label="Add gate question">
+  <form class="wq-modal" on:submit={submit} aria-label={$terms.add}>
     <div class="wq-head">
       <div>
         <div class="wq-eyebrow">New</div>
-        <h2>Add gate question</h2>
+        <h2>{$terms.add}</h2>
       </div>
       <button class="btn btn-secondary btn-sm" type="button" on:click={onClose} disabled={saving}>Close</button>
     </div>
@@ -86,8 +87,8 @@
     <div class="wq-body">
       <div class="wq-two">
         <label class="wq-field">
-          <span class="form-label">Stage gate</span>
-          <input class="form-input" value="Stage Gate {gateNo}" disabled>
+          <span class="form-label">{$terms.tab}</span>
+          <input class="form-input" value={$terms.levelField(gateNo)} disabled>
         </label>
         <label class="wq-field">
           <span class="form-label">Section</span>
@@ -140,7 +141,7 @@
 
     <div class="wq-foot">
       <button class="btn btn-secondary btn-sm" type="button" on:click={onClose} disabled={saving}>Cancel</button>
-      <button class="btn btn-primary btn-sm" type="submit" disabled={saving}>{saving ? 'Adding…' : 'Add gate question'}</button>
+      <button class="btn btn-primary btn-sm" type="submit" disabled={saving}>{saving ? 'Adding…' : $terms.add}</button>
     </div>
   </form>
 </div>

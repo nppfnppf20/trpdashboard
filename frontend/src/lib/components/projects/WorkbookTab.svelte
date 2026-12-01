@@ -1,8 +1,10 @@
 <script>
-  // Project Workbook (Beta): stage-gate questions plus risks, actions, issues and decisions for one project,
+  // Project Workbook (Beta): stage-gate questions (called subjects in a standard project) plus risks, actions, issues and decisions for one project,
   // with progress logs, a Linked with popup, the page's own meeting notes and Add advancement.
   import * as api from '$lib/api/workbook.js';
   import { computeRefs, computeFlags, isOpen } from '$lib/components/workbook/workbookUtils.js';
+  import { terms, setWorkbookMode, loadWorkbookMode, saveWorkbookMode, WORKBOOK_MODES } from '$lib/components/workbook/workbookTerms.js';
+  import WorkbookStatusReport from '$lib/components/workbook/WorkbookStatusReport.svelte';
   import WorkbookGateTable from '$lib/components/workbook/WorkbookGateTable.svelte';
   import WorkbookItemTable from '$lib/components/workbook/WorkbookItemTable.svelte';
   import WorkbookLinksModal from '$lib/components/workbook/WorkbookLinksModal.svelte';
@@ -24,6 +26,13 @@
   let items = [];
   let tab = 'gate';
   let lastProjectId = null;
+  let mode = 'pm';            // 'pm' | 'standard': only changes what the first table is called (see workbookTerms.js)
+
+  function chooseMode(m) {
+    mode = m;
+    setWorkbookMode(m);
+    saveWorkbookMode(projectId, m);
+  }
 
   // Popups and panels
   let linksModal = null;      // { kind, id, focus }
@@ -33,6 +42,7 @@
   let confirmDelete = null;   // { kind: 'item' | 'gate', id, title, lines }
   let advOpen = false;
   let agendaOpen = false;
+  let statusOpen = false;
   let exportOpen = false;
   let flagsOpen = false;
   let toast = '';
@@ -41,6 +51,8 @@
   $: if (projectId && projectId !== lastProjectId) {
     lastProjectId = projectId;
     tab = 'gate';
+    mode = loadWorkbookMode(projectId);
+    setWorkbookMode(mode);
     load();
   }
 
@@ -61,7 +73,7 @@
   $: gateNo = gate[0]?.gate ?? 2;
   $: refs = computeRefs(items, gateNo);
   $: owners = [...new Set([...items, ...gate].flatMap(r => String(r.owner || '').split('/').map(s => s.trim())).filter(Boolean))].sort();
-  $: flags = computeFlags(gate, items, refs);
+  $: flags = computeFlags(gate, items, refs, $terms);
   $: logItem = items.find(i => i.id === logItemId) || null;
   $: counts = {
     gate: gate.length,
@@ -71,8 +83,8 @@
     decision: items.filter(i => i.type === 'decision').length,
   };
 
-  const TABS = [
-    ['gate', 'Stage gate'], ['risk', 'Risks & opps'], ['action', 'Actions'], ['issue', 'Issues'], ['decision', 'Decisions'],
+  $: TABS = [
+    ['gate', $terms.tab], ['risk', 'Risks & opps'], ['action', 'Actions'], ['issue', 'Issues'], ['decision', 'Decisions'],
   ];
   const LATER = [['roles', 'Roles and responsibilities'], ['budget', 'Budget and expenditure'], ['programme', 'Programme']];
   const LATER_INFO = {
@@ -114,7 +126,7 @@
   async function addGateQuestion(data) {
     const result = await api.createGateQuestion(projectId, data);
     gate = result.gate;
-    say('Gate question added.');
+    say(`${$terms.One} added.`);
   }
 
   // What deleting something would affect, as sentences for the warning. null means nothing depends on it.
@@ -139,13 +151,13 @@
     if (!g) return null;
     const linked = items.filter(i => (i.gate_refs || []).includes(g.ref));
     if (!linked.length) return null;
-    return [`${plural(linked.length, 'row is', 'rows are')} linked to gate question ${g.ref}: ${list(linked.map(i => refs[i.id] || i.subject))}. ${linked.length === 1 ? 'It' : 'They'} will stay but lose this link.`];
+    return [`${plural(linked.length, 'row is', 'rows are')} linked to ${$terms.one} ${g.ref}: ${list(linked.map(i => refs[i.id] || i.subject))}. ${linked.length === 1 ? 'It' : 'They'} will stay but lose this link.`];
   }
 
   function askDelete(kind, id) {
     const lines = kind === 'gate' ? gateImpact(id) : itemImpact(id);
     if (!lines) return kind === 'gate' ? deleteGateQuestion(id) : deleteItem(id);
-    const subject = kind === 'gate' ? `gate question ${gate.find(g => g.id === id)?.ref}` : (refs[id] || 'this row');
+    const subject = kind === 'gate' ? `${$terms.one} ${gate.find(g => g.id === id)?.ref}` : (refs[id] || 'this row');
     confirmDelete = { kind, id, title: `Delete ${subject}?`, lines };
   }
 
@@ -249,14 +261,20 @@
   <header class="wb-header">
     <div>
       <div class="wb-eyebrow">{project?.project_name || 'Project'} <span class="wb-beta">Beta</span></div>
-      <h1>Project Workbook</h1>
-      <p class="wb-sub">Stage Gate {gateNo}</p>
+      <div class="wb-titlerow">
+        <h1>Project Workbook</h1>
+        <select class="form-input wb-type" aria-label="Project type" value={mode} on:change={e => chooseMode(e.target.value)}>
+          {#each WORKBOOK_MODES as m (m.id)}<option value={m.id} disabled={m.soon}>{m.label}{m.soon ? ' (coming soon)' : ''}</option>{/each}
+        </select>
+      </div>
+      {#if $terms.level(gateNo)}<p class="wb-sub">{$terms.level(gateNo)}</p>{/if}
     </div>
     <div class="wb-actions">
       <button class="btn btn-secondary btn-sm" on:click={() => (flagsOpen = true)}>
         Flags{#if flags.length}<span class="wb-flagcount">{flags.length}</span>{/if}
       </button>
       <button class="btn btn-secondary btn-sm" on:click={() => (agendaOpen = true)}>Agenda</button>
+      <button class="btn btn-secondary btn-sm" on:click={() => (statusOpen = true)}>Status reports</button>
       <button class="btn btn-secondary btn-sm" on:click={() => (exportOpen = true)}>Export</button>
       <button class="btn btn-primary btn-sm" on:click={() => (advOpen = true)}>Add advancement</button>
     </div>
@@ -358,6 +376,10 @@
   <WorkbookAgendaModal onClose={() => (agendaOpen = false)} />
 {/if}
 
+{#if statusOpen}
+  <WorkbookStatusReport {project} {items} blocked={advOpen} onClose={() => (statusOpen = false)} onAddAdvancement={() => (advOpen = true)} />
+{/if}
+
 {#if exportOpen}
   <WorkbookExportModal {project} {gate} {items} {refs} onClose={() => (exportOpen = false)} onDone={say} />
 {/if}
@@ -375,13 +397,13 @@
             <span class="wb-sev {f.sev}"></span>
             <div>
               <div>{f.msg}</div>
-              <button class="wb-flag-go" on:click={() => goToFlag(f)}>Open the {f.tab === 'gate' ? 'stage gate' : f.tab + 's'}</button>
+              <button class="wb-flag-go" on:click={() => goToFlag(f)}>Open the {f.tab === 'gate' ? $terms.tabLower : f.tab + 's'}</button>
             </div>
           </div>
         {:else}
           <div class="wb-state">Nothing to flag right now.</div>
         {/each}
-        <p class="wb-muted">Checks overdue items, items with no owner, actions with no progress logged for two weeks, and low-scoring gate questions with nothing linked.</p>
+        <p class="wb-muted">Checks overdue items, items with no owner, actions with no progress logged for two weeks, and low-scoring {$terms.many} with nothing linked.</p>
       </div>
     </div>
   </div>
@@ -396,6 +418,8 @@
   .wb-eyebrow { font-size: 0.625rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--color-slate-400); }
   .wb-beta { margin-left: 0.4rem; padding: 0.05rem 0.4rem; border-radius: var(--radius-pill); background: var(--color-badge-warning-bg); color: var(--color-badge-warning-fg); letter-spacing: 0.04em; }
   .wb-sub { margin: 0.125rem 0 0; font-size: 0.85rem; color: var(--color-slate-500); }
+  .wb-titlerow { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+  .wb-type { width: auto; padding: 0.3125rem 0.5rem; font-weight: 600; cursor: pointer; }
   .wb-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
   .wb-flagcount { display: inline-block; margin-left: 0.4rem; min-width: 1.1rem; padding: 0 0.3rem; border-radius: var(--radius-pill); background: var(--color-badge-danger-bg); color: var(--color-badge-danger-fg); font-size: 0.6875rem; font-weight: 700; text-align: center; }
 

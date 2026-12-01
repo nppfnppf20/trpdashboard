@@ -81,10 +81,48 @@ export async function suggestWorkbookAdvancement(projectId, { text, noteId, date
   }), 'Failed to draft suggestions');
 }
 
+// Status report: the AI writes the management summary and rewords the achieved items from the lists worked out on the
+// page. `achieved` is [{ title, status, update }]; `outstanding` and `issues` are [{ title }]. Resolves
+// { summary, achieved, outstanding, issues }, each list reworded one line per item, or [] to keep the page's own wording.
+export async function draftStatusSummary(projectId, { periodStart, periodEnd, achieved, outstanding, issues }) {
+  return json(await authFetch(`/api/workbook/projects/${projectId}/status-summary`, {
+    method: 'POST', headers: JSON_HEADERS,
+    body: JSON.stringify({ period_start: periodStart, period_end: periodEnd, achieved, outstanding, issues }),
+  }), 'Failed to write the summary');
+}
+
 // saveNote: keep a copy of the notes on the workbook, stored now that the changes are applied (never when only drafting).
 export async function applyWorkbookAdvancement(projectId, { ops, date, source, summary, noteId, saveNote, noteText, noteTitle }) {
   return json(await authFetch(`/api/workbook/projects/${projectId}/advancements/apply`, {
     method: 'POST', headers: JSON_HEADERS,
     body: JSON.stringify({ ops, date, source, summary, note_id: noteId || null, save_note: !!saveNote, note_text: saveNote ? noteText : undefined, note_title: saveNote ? noteTitle : undefined }),
   }), 'Failed to apply');
+}
+
+// Saved status reports. The list carries no report text (just period, rating, last saved and last sent); getStatusReport
+// returns one with its `data`. saveStatusReport creates a report, or updates it when `id` is given.
+export async function listStatusReports(projectId) {
+  return json(await authFetch(`/api/workbook/projects/${projectId}/status-reports`), 'Failed to load the saved reports');
+}
+
+export async function getStatusReport(id) {
+  return json(await authFetch(`/api/workbook/status-reports/${id}`), 'Failed to load the report');
+}
+
+export async function saveStatusReport(projectId, { id, data }) {
+  return json(await authFetch(`/api/workbook/projects/${projectId}/status-reports`, {
+    method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ id: id || null, data }),
+  }), 'Failed to save the report');
+}
+
+// Record that a report was sent (sentOn as YYYY-MM-DD, default now) and to whom, or pass sent: false to clear it.
+export async function markStatusReportSent(id, opts) {
+  const { sent = true, sentOn, sentTo } = opts || {};
+  return json(await authFetch(`/api/workbook/status-reports/${id}/sent`, {
+    method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify({ sent, sent_on: sentOn || null, sent_to: sentTo || '' }),
+  }), 'Failed to update the report');
+}
+
+export async function deleteStatusReport(id) {
+  return json(await authFetch(`/api/workbook/status-reports/${id}`, { method: 'DELETE' }), 'Failed to delete the report');
 }

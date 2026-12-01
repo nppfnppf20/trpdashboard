@@ -7,6 +7,7 @@
   import { onMount } from 'svelte';
   import { listWorkbookNotes, getWorkbookNote, deleteWorkbookNote, parseWorkbookFile, suggestWorkbookAdvancement, applyWorkbookAdvancement } from '$lib/api/workbook.js';
   import { SOURCES, STATUSES, today, fmtLong, fmtShort, parentOptions } from './workbookUtils.js';
+  import { terms } from './workbookTerms.js';
 
   export let projectId;
   export let gate = [];
@@ -117,7 +118,7 @@
     for (const u of raw.updates) {
       if (u.kind === 'gate') {
         const g = gate.find(x => x.id === u.gate_id);
-        if (g) out.push({ kind: 'gate', g, label: `Gate ${g.ref} · ${g.question.length > 70 ? g.question.slice(0, 70) + '…' : g.question}`, edit: { note: u.note || '', score: g.score }, sugg: {}, reason: u.reason, quote: u.quote, on: true });
+        if (g) out.push({ kind: 'gate', g, label: `${$terms.One} ${g.ref} ·${g.question.length > 70 ? g.question.slice(0, 70) + '…' : g.question}`, edit: { note: u.note || '', score: g.score }, sugg: {}, reason: u.reason, quote: u.quote, on: true });
       } else {
         const it = items.find(x => x.id === u.item_id);
         if (it) out.push({
@@ -178,8 +179,8 @@
   }
 
   // Grouped by the kind of row each suggestion is about; within a group, updates come first, then new rows, then links.
-  const GROUPS = [
-    ['gate', 'Stage gate'], ['risk', 'Risks and opportunities'], ['action', 'Actions'], ['issue', 'Issues'], ['decision', 'Decisions'],
+  $: GROUPS = [
+    ['gate', $terms.tab], ['risk', 'Risks and opportunities'], ['action', 'Actions'], ['issue', 'Issues'], ['decision', 'Decisions'],
   ];
   const KIND_RANK = { gate: 0, item: 0, new: 1, link: 2 };
   const typeOf = p => (p.kind === 'gate' ? 'gate' : p.kind === 'new' ? p.data.type : p.it.type);
@@ -325,7 +326,7 @@
       </div>
 
       {#if error}<div class="wa-error">{error}</div>{/if}
-      {#if drafting}<div class="wa-note">Reading the notes against {items.length} rows and {gate.length} gate questions…</div>{/if}
+      {#if drafting}<div class="wa-note">Reading the notes against {items.length} rows and {gate.length} {$terms.many}…</div>{/if}
 
       {#if proposals}
         {#if summary}<p class="wa-summary">{summary}</p>{/if}
@@ -422,13 +423,13 @@
                         </label>
                       {/if}
                       <label class="wa-ef">
-                        <span class="wa-lab">Gate ref</span>
+                        <span class="wa-lab">{$terms.ref}</span>
                         <input class="form-input" class:wa-ai={p.data.gate_refs.length > 0} value={p.edit.gate_refs} placeholder="e.g. 3.8" on:input={e => setEdit(i, { gate_refs: e.target.value })}>
                       </label>
 
                     {:else}
                       {#if 'parent_id' in p.patch}<div><span class="wa-lab">Parent</span> <span class="wa-sugg">{parentLabel(p.patch.parent_id)}</span> <span class="wa-prev">Previous: {parentLabel(p.it.parent_id)}</span></div>{/if}
-                      {#if 'gate_refs' in p.patch}<div><span class="wa-lab">Gate ref</span> <span class="wa-sugg">{p.patch.gate_refs.join(', ')}</span> <span class="wa-prev">Previous: {(p.it.gate_refs || []).join(', ') || 'none'}</span></div>{/if}
+                      {#if 'gate_refs' in p.patch}<div><span class="wa-lab">{$terms.ref}</span> <span class="wa-sugg">{p.patch.gate_refs.join(', ')}</span> <span class="wa-prev">Previous: {(p.it.gate_refs || []).join(', ') || 'none'}</span></div>{/if}
                     {/if}
                   </dd>
 
