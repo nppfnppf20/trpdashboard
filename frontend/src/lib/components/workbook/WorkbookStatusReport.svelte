@@ -10,6 +10,7 @@
   // comes later.
   // Styling is the shared set (dialog, card, form-input / form-label / form-item, badge-*, alert, data-table, btn); only
   // the page layout and the RAG colouring of a select are local.
+  import WorkbookStatusAgendaModal from './WorkbookStatusAgendaModal.svelte';
   import { isOpen, sortedLog, fmtShort, today } from './workbookUtils.js';
   import {
     draftStatusSummary, listStatusReports, getStatusReport, saveStatusReport, markStatusReportSent, deleteStatusReport,
@@ -21,7 +22,33 @@
   export let onClose = () => {};
   export let onAddAdvancement = () => {};
 
-  function onKey(e) { if (e.key === 'Escape' && !blocked) onClose(); }
+
+  // Grows a textarea to fit its text, so no box needs scrolling. Pass the box's text so it refits when the text changes
+  // (a fill, an opened report); typing and a window resize refit it too. The row's cards stretch to the tallest one.
+  function autosize(node, _text) {
+    // Measure the text's own height (not a stretched one), then set it. flex 'none' while measuring, so a card that was
+    // stretched to match a taller neighbour can shrink again when its text is deleted.
+    const fit = () => {
+      node.style.flex = 'none';
+      node.style.height = 'auto';
+      node.style.height = `${node.scrollHeight + 2}px`;
+      node.style.flex = '';
+    };
+    const onResize = () => fit();
+    node.addEventListener('input', fit);
+    window.addEventListener('resize', onResize);
+    requestAnimationFrame(fit);
+    return {
+      update() { requestAnimationFrame(fit); },
+      destroy() { node.removeEventListener('input', fit); window.removeEventListener('resize', onResize); },
+    };
+  }
+
+  let agendaOpen = false;
+  function onKey(e) {
+    if (e.key !== 'Escape' || blocked || agendaOpen) return;
+    if (exportMenu) exportMenu = false; else onClose();
+  }
 
   $: projectId = project?.id;
 
@@ -44,6 +71,7 @@
     risks: blankRated(), issues: blankRated(), dependencies: blankRated(),
     decisions: '', completedOn: '',
     savedId: null,   // the saved report this draft belongs to, once it has been saved
+    prevRags: {},    // the last report's ratings (overall and each rated row), so a trend can be worked out when a RAG is picked
     auto: {},   // the text "Fill from RAID log" last wrote in each box, so a later fill can tell untouched text from your edits
   });
 
@@ -182,12 +210,33 @@
     if (!armed) { armed = true; setTimeout(() => (armed = false), 3000); return; }
     armed = false;
     const next = blank();
+    next.prevRags = ratingsOf(report);
     next.ragPrevious = report.ragCurrent || report.ragPrevious;
     savedSnap = '';
     if (next.ragPrevious) { try { localStorage.setItem(lastKey(projectId), next.ragPrevious); } catch { /* not kept */ } }
     next.periodStart = report.periodEnd || next.periodStart;
     report = next;
     note = 'New report started. The current rating moved to previous.';
+  }
+
+  // ── Trends ───────────────────────────────────────────────────────────────────
+  // When a RAG is picked and the last report rated the same row, the trend is filled in from the two ratings (a worse
+  // rating than last time is Worsening). It is plain arithmetic, never a judgement, and the dropdown stays free to change.
+  // A trend you chose yourself is never overwritten; one filled in here is refreshed if you pick a different RAG.
+  const RANK = { Low: 0, Medium: 1, High: 2 };
+  const RATED_KEYS = ['budget', 'timescale', 'quality', 'risks', 'issues', 'dependencies'];
+  const ratingsOf = r => ({ overall: r.ragCurrent || r.ragPrevious || '', ...Object.fromEntries(RATED_KEYS.map(k => [k, r[k]?.rag || ''])) });
+  function trendFor(prev, now) {
+    if (!(prev in RANK) || !(now in RANK)) return '';
+    return RANK[now] > RANK[prev] ? 'Worsening' : RANK[now] < RANK[prev] ? 'Improving' : 'Stable';
+  }
+  function rateChanged(k, rag) {
+    const auto = { ...report.auto };
+    const mark = `trend_${k}`;
+    const suggested = trendFor(report.prevRags?.[k], rag);
+    const mine = report[k].trend && report[k].trend !== auto[mark];   // a trend you picked yourself
+    if (mine) return;
+    report = { ...report, [k]: { ...report[k], trend: suggested }, auto: { ...auto, [mark]: suggested } };
   }
 
   // ── Save, saved reports, export ──────────────────────────────────────────────
@@ -198,6 +247,7 @@
   let saving = false;
   let savedSnap = '';                  // the report as last saved or opened, to tell unsaved changes from a clean draft
   let exportBusy = '';
+  let exportMenu = false;
 
   const forSave = r => { const { auto, ...rest } = r; return rest; };
   const hasContent = r => !!(r.summary || r.achieved || r.notAchieved || r.planned || r.decisions || r.risks?.text || r.issues?.text || r.dependencies?.text);
@@ -269,6 +319,7 @@
   // The export builders (jsPDF, the Excel writer) load only when Export is clicked.
   async function runExport(format) {
     if (exportBusy) return;
+    exportMenu = false;
     exportBusy = format;
     try {
       const { exportStatusReport } = await import('$lib/services/workbookStatusExport.js');
@@ -279,18 +330,18 @@
   }
 </script>
 
-<svelte:window on:keydown={onKey} />
+<svelte:window on:keydown={onKey} on:click={() => (exportMenu = false)} />
 
 <div class="dialog-backdrop" on:click|self={onClose} role="presentation">
 <div class="dialog sr-dialog" role="dialog" aria-modal="true" aria-label="Status report">
   <div class="dialog-header">
     <h3 class="dialog-title">Status report{#if project?.project_name}<span class="sr-proj">{project.project_name}</span>{/if}</h3>
-    <nav class="sr-tabs" aria-label="Status report sections">
-      <button class="sr-tab" class:active={tab === 'current'} type="button" on:click={() => (tab = 'current')}>This report{#if dirty}<span class="sr-dot" title="Unsaved changes"></span>{/if}</button>
-      <button class="sr-tab" class:active={tab === 'saved'} type="button" on:click={() => { tab = 'saved'; loadSaved(); }}>Saved reports<span class="sr-n">{saved.length}</span></button>
-    </nav>
     <button class="dialog-close" type="button" aria-label="Close" on:click={onClose}>&times;</button>
   </div>
+  <nav class="sr-tabs" aria-label="Status report sections">
+    <button class="sr-tab" class:active={tab === 'current'} type="button" on:click={() => (tab = 'current')}>This report{#if dirty}<span class="sr-dot" title="Unsaved changes"></span>{/if}</button>
+    <button class="sr-tab" class:active={tab === 'saved'} type="button" on:click={() => { tab = 'saved'; loadSaved(); }}>Saved reports<span class="sr-n">{saved.length}</span></button>
+  </nav>
 <div class="dialog-body">
 <div class="sr">
   {#if note}<p class="alert alert-info">{note}</p>{/if}
@@ -307,15 +358,15 @@
         <input id="sr-to" class="form-input" type="date" bind:value={report.periodEnd}>
       </div>
     </div>
-    <div class="btn-group">
+    <div class="sr-tools">
+      <div class="btn-group">
       <button class="btn btn-primary btn-sm" type="button" on:click={onAddAdvancement}>Fill from transcript</button>
       <button class="btn btn-secondary btn-sm" type="button" on:click={fillFromWorkbook} disabled={filling}>{filling ? 'Filling…' : 'Fill from RAID log'}</button>
+      </div>
+      <div class="btn-group sr-tools-end">
+      <button class="btn btn-secondary btn-sm" type="button" on:click={() => (agendaOpen = true)}>Agenda</button>
       <button class="btn btn-secondary btn-sm" type="button" on:click={startNext}>{armed ? 'Sure? Starts a new report' : 'Start next report'}</button>
-    </div>
-    <div class="btn-group">
-      <button class="btn btn-secondary btn-sm" type="button" on:click={() => runExport('pdf')} disabled={!!exportBusy}>{exportBusy === 'pdf' ? 'Exporting…' : 'Export PDF'}</button>
-      <button class="btn btn-secondary btn-sm" type="button" on:click={() => runExport('xlsx')} disabled={!!exportBusy}>{exportBusy === 'xlsx' ? 'Exporting…' : 'Export Excel'}</button>
-      <button class="btn btn-primary btn-sm" type="button" on:click={save} disabled={saving}>{saving ? 'Saving…' : report.savedId ? 'Save changes' : 'Save report'}</button>
+      </div>
     </div>
   </div>
 
@@ -335,7 +386,7 @@
         </div>
         <div class="form-item">
           <label class="form-label" for="sr-summary">Management summary</label>
-          <textarea id="sr-summary" class="form-input" rows="6" bind:value={report.summary}></textarea>
+          <textarea id="sr-summary" class="form-input" rows="6" use:autosize={report.summary} bind:value={report.summary}></textarea>
         </div>
       </div>
     </section>
@@ -348,7 +399,7 @@
             <div class="sr-pair">
               <div class="form-item">
                 <label class="form-label" for="sr-{k}-rag">RAG</label>
-                <select id="sr-{k}-rag" class="form-input {ragClass(report[k].rag)}" bind:value={report[k].rag}><option value="">Select</option>{#each RAGS as r (r)}<option value={r}>{r}</option>{/each}</select>
+                <select id="sr-{k}-rag" class="form-input {ragClass(report[k].rag)}" on:change={e => rateChanged(k, e.target.value)} bind:value={report[k].rag}><option value="">Select</option>{#each RAGS as r (r)}<option value={r}>{r}</option>{/each}</select>
               </div>
               <div class="form-item">
                 <label class="form-label" for="sr-{k}-trend">Trend</label>
@@ -366,15 +417,15 @@
     <div class="sr-three">
       <div class="form-item">
         <label class="form-label" for="sr-achieved">Achieved in reporting period</label>
-        <textarea id="sr-achieved" class="form-input sr-lines" rows="9" bind:value={report.achieved}></textarea>
+        <textarea id="sr-achieved" class="form-input sr-lines" rows="9" use:autosize={report.achieved} bind:value={report.achieved}></textarea>
       </div>
       <div class="form-item">
         <label class="form-label" for="sr-notachieved">Planned but not achieved in reporting period</label>
-        <textarea id="sr-notachieved" class="form-input sr-lines" rows="9" bind:value={report.notAchieved}></textarea>
+        <textarea id="sr-notachieved" class="form-input sr-lines" rows="9" use:autosize={report.notAchieved} bind:value={report.notAchieved}></textarea>
       </div>
       <div class="form-item">
         <label class="form-label" for="sr-planned">Planned for the next reporting period</label>
-        <textarea id="sr-planned" class="form-input sr-lines" rows="9" bind:value={report.planned}></textarea>
+        <textarea id="sr-planned" class="form-input sr-lines" rows="9" use:autosize={report.planned} bind:value={report.planned}></textarea>
       </div>
     </div>
   </section>
@@ -388,14 +439,14 @@
           <div class="sr-pair">
             <div class="form-item">
               <label class="form-label" for="sr-{k}-rag">RAG</label>
-              <select id="sr-{k}-rag" class="form-input {ragClass(report[k].rag)}" bind:value={report[k].rag}><option value="">Select</option>{#each RAGS as r (r)}<option value={r}>{r}</option>{/each}</select>
+              <select id="sr-{k}-rag" class="form-input {ragClass(report[k].rag)}" on:change={e => rateChanged(k, e.target.value)} bind:value={report[k].rag}><option value="">Select</option>{#each RAGS as r (r)}<option value={r}>{r}</option>{/each}</select>
             </div>
             <div class="form-item">
               <label class="form-label" for="sr-{k}-trend">Trend</label>
               <select id="sr-{k}-trend" class="form-input" bind:value={report[k].trend}><option value="">Select</option>{#each TRENDS as t (t)}<option value={t}>{t}</option>{/each}</select>
             </div>
           </div>
-          <textarea class="form-input" rows="7" aria-label={label} bind:value={report[k].text}></textarea>
+          <textarea class="form-input" rows="7" aria-label={label} use:autosize={report[k].text} bind:value={report[k].text}></textarea>
         </div>
       {/each}
     </div>
@@ -403,7 +454,7 @@
 
   <section class="card sr-sec">
     <h2 class="sr-h">Key decisions required / key information</h2>
-    <textarea class="form-input" rows="5" aria-label="Key decisions required and key information" bind:value={report.decisions}></textarea>
+    <textarea class="form-input" rows="5" aria-label="Key decisions required and key information" use:autosize={report.decisions} bind:value={report.decisions}></textarea>
     <div class="form-item sr-done">
       <label class="form-label" for="sr-completed">Status report completed</label>
       <input id="sr-completed" class="form-input" type="date" bind:value={report.completedOn}>
@@ -414,7 +465,7 @@
   <div class="sr-sent">
     {#if lastSent}
       <span>Last sent <strong>{when(lastSent.sent_at)}</strong>{#if lastSent.sent_to} to {lastSent.sent_to}{/if}, report for {periodText(lastSent)}.</span>
-    {:else}
+    {:else if saved.length}
       <span>No report has been marked as sent yet.</span>
     {/if}
   </div>
@@ -465,21 +516,41 @@
 </div>
   <div class="dialog-footer">
     <span class="dialog-meta">{#if current}Saved {when(current.updated_at)}{#if current.sent_at}. Last sent {when(current.sent_at)}{#if current.sent_to} to {current.sent_to}{/if}{/if}{:else}Not saved yet.{/if}{#if dirty} You have unsaved changes.{/if} A draft is also kept in this browser.</span>
-    <div class="dialog-actions"><button class="btn btn-secondary" type="button" on:click={onClose}>Close</button></div>
+    <div class="dialog-actions">
+        <div class="sr-menu">
+          <button class="btn btn-secondary" type="button" aria-haspopup="menu" aria-expanded={exportMenu} on:click|stopPropagation={() => (exportMenu = !exportMenu)} disabled={!!exportBusy}>{exportBusy ? 'Exporting…' : 'Export'} <span aria-hidden="true">&#9662;</span></button>
+          {#if exportMenu}
+            <div class="sr-menu-list" role="menu">
+              <button class="sr-menu-item" type="button" role="menuitem" on:click={() => runExport('pdf')}>PDF</button>
+              <button class="sr-menu-item" type="button" role="menuitem" on:click={() => runExport('xlsx')}>Excel</button>
+            </div>
+          {/if}
+        </div>
+      <button class="btn btn-primary" type="button" on:click={save} disabled={saving}>{saving ? 'Saving…' : report.savedId ? 'Save changes' : 'Save report'}</button>
+      <button class="btn btn-secondary" type="button" on:click={onClose}>Close</button>
+    </div>
   </div>
 </div>
 </div>
 
+{#if agendaOpen}<WorkbookStatusAgendaModal onClose={() => (agendaOpen = false)} />{/if}
+
 <style>
-  .dialog.sr-dialog { max-width: 72rem; }
+  .dialog.sr-dialog { max-width: 72rem; height: 90vh; }   /* fixed height, so switching tabs never resizes the popup; the body scrolls */
   .sr-proj { font-weight: 400; color: var(--color-slate-500); }
   .sr-proj::before { content: '·'; margin: 0 var(--space-2); }
   .sr { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
-  .sr-bar { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--space-4); flex-wrap: wrap; }
+  .sr-bar { display: flex; align-items: flex-end; gap: var(--space-4); flex-wrap: wrap; }
   .sr-period { display: flex; gap: var(--space-3); flex-wrap: wrap; }
   .sr-period .form-input { width: auto; }
 
-  .sr-tabs { display: flex; gap: var(--space-1); margin-right: auto; }
+  .sr-menu { position: relative; }
+  .sr-menu-list { position: absolute; right: 0; bottom: calc(100% + var(--space-1)); z-index: 5; min-width: 8rem; display: flex; flex-direction: column; background: var(--color-white); border: 1px solid var(--color-slate-200); border-radius: var(--radius-md); box-shadow: var(--shadow-dropdown); padding: var(--space-1); }
+  .sr-menu-item { background: none; border: none; text-align: left; font-family: inherit; font-size: var(--font-size-sm); color: var(--color-slate-700); padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); cursor: pointer; }
+  .sr-menu-item:hover { background: var(--color-slate-100); }
+  .sr-tabs { display: flex; gap: var(--space-1); padding: 0 var(--space-6); border-bottom: 1px solid var(--color-slate-200); flex-shrink: 0; }
+  .sr-tools { display: flex; align-items: flex-end; gap: var(--space-3); flex: 1; flex-wrap: wrap; }
+  .sr-tools-end { margin-left: auto; }
   .sr-tab { background: none; border: none; border-bottom: 2px solid transparent; padding: var(--space-2) var(--space-3); font-family: inherit; font-size: var(--font-size-sm); font-weight: 600; color: var(--color-slate-500); cursor: pointer; display: inline-flex; align-items: center; gap: var(--space-2); }
   .sr-tab:hover { color: var(--color-slate-800); }
   .sr-tab.active { color: var(--color-primary-600); border-bottom-color: var(--color-primary-600); }
@@ -492,6 +563,12 @@
   .sr-acts { white-space: nowrap; text-align: right; }
   .sr-acts .btn { margin-left: var(--space-1); }
   .sr-lines { line-height: 1.45; }
+  .sr textarea.form-input { resize: none; overflow: hidden; }
+  .sr-three > .form-item { display: flex; flex-direction: column; }
+  .sr-sec > .sr-sum { flex: 1; }
+  .sr-three > .form-item > textarea, .sr-col > textarea { flex: 1 0 auto; }   /* basis auto: the height the text needs; grow: fill a taller neighbour */
+  .sr-sum > .form-item { flex: 1; display: flex; flex-direction: column; }
+  .sr-sum > .form-item > textarea { flex: 1 0 auto; }
 
   .sr-sec { display: flex; flex-direction: column; gap: var(--space-3); }
   .sr-h { margin: 0; font-size: var(--font-size-base); font-weight: 600; color: var(--color-slate-800); }

@@ -1,6 +1,6 @@
 import { pool } from '../db.js';
 import { parseFile } from '../services/parser.service.js';
-import { suggestWorkbookUpdates, writeStatusSummary } from '../services/workbook.service.js';
+import { suggestWorkbookUpdates, writeStatusSummary, writeMeetingSummary } from '../services/workbook.service.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Project Workbook: gate questions, risks / actions / issues / decisions,
@@ -354,7 +354,7 @@ export async function listNotes(req, res) {
   const projectId = pid(req, res); if (projectId == null) return;
   try {
     const { rows } = await pool.query(
-      `SELECT ${NOTE_SELECT}, length(body) AS length, left(body, 240) AS preview
+      `SELECT ${NOTE_SELECT}, length(body) AS length, left(body, 240) AS preview, (summary_html IS NOT NULL) AS has_summary
        FROM public.workbook_notes WHERE project_id = $1 ORDER BY note_date DESC, id DESC`, [projectId]);
     res.json({ notes: rows });
   } catch (err) {
@@ -367,7 +367,7 @@ export async function getNote(req, res) {
   const id = intOrNull(req.params.id);
   if (id == null) return res.status(400).json({ error: 'Invalid id' });
   try {
-    const { rows: [row] } = await pool.query(`SELECT ${NOTE_SELECT}, body FROM public.workbook_notes WHERE id = $1`, [id]);
+    const { rows: [row] } = await pool.query(`SELECT ${NOTE_SELECT}, body, summary_html, summary_style FROM public.workbook_notes WHERE id = $1`, [id]);
     if (!row) return res.status(404).json({ error: 'Note not found' });
     res.json(row);
   } catch (err) {
@@ -398,6 +398,46 @@ export async function deleteNote(req, res) {
     res.json({ ok: true });
   } catch (err) {
     console.error('workbook.deleteNote error:', err);
+    res.status(500).json({ error: err.message });
+  }
+}
+
+// Write a meeting summary from a saved note. Nothing is stored here; the client saves it with saveNoteSummary once the
+// person has read and edited it. `applied` is the list of changes just recorded from the note, so the summary agrees with them.
+export async function draftNoteSummary(req, res) {
+  const id = intOrNull(req.params.id);
+  if (id == null) return res.status(400).json({ error: 'Invalid id' });
+  try {
+    const { rows: [n] } = await pool.query(
+      `SELECT body, to_char(note_date, 'YYYY-MM-DD') AS note_date, source FROM public.workbook_notes WHERE id = $1`, [id]);
+    if (!n) return res.status(404).json({ error: 'Note not found' });
+    const style = req.body?.style === 'detailed' ? 'detailed' : 'brief';
+    const applied = Array.isArray(req.body?.applied)
+      ? req.body.applied.map(a => str(a).trim().slice(0, 300)).filter(Boolean).slice(0, 60)
+      : [];
+    const html = await writeMeetingSummary({ noteText: n.body, noteDate: n.note_date, source: n.source, style, applied });
+    res.json({ html, style });
+  } catch (err) {
+    console.error('workbook.draftNoteSummary error:', err);
+    res.status(500).json({ error: err.message });
+  }
+}
+
+export async function saveNoteSummary(req, res) {
+  const id = intOrNull(req.params.id);
+  if (id == null) return res.status(400).json({ error: 'Invalid id' });
+  try {
+    const html = str(req.body?.html).trim();
+    if (html.length > 200000) return res.status(400).json({ error: 'The summary is too long to save' });
+    const style = req.body?.style === 'detailed' ? 'detailed' : 'brief';
+    const { rows: [row] } = await pool.query(
+      `UPDATE public.workbook_notes SET summary_html = $2, summary_style = $3, summary_at = CASE WHEN $2::text IS NULL THEN NULL ELSE now() END
+       WHERE id = $1 RETURNING id, summary_at`,
+      [id, html || null, html ? style : null]);
+    if (!row) return res.status(404).json({ error: 'Note not found' });
+    res.json({ ok: true, summary_at: row.summary_at });
+  } catch (err) {
+    console.error('workbook.saveNoteSummary error:', err);
     res.status(500).json({ error: err.message });
   }
 }

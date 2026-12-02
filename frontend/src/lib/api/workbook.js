@@ -74,6 +74,20 @@ export async function deleteWorkbookNote(id) {
   return json(await authFetch(`/api/workbook/notes/${id}`, { method: 'DELETE' }), 'Failed to delete the note');
 }
 
+// Meeting summary on a saved note. draft writes one (nothing is stored); save keeps the edited HTML on the note.
+// style is 'brief' or 'detailed'; applied is the list of changes just recorded, so the summary agrees with them.
+export async function draftWorkbookNoteSummary(noteId, { style, applied }) {
+  return json(await authFetch(`/api/workbook/notes/${noteId}/summary`, {
+    method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ style, applied: applied || [] }),
+  }), 'Failed to write the summary');
+}
+
+export async function saveWorkbookNoteSummary(noteId, { html, style }) {
+  return json(await authFetch(`/api/workbook/notes/${noteId}/summary`, {
+    method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify({ html, style }),
+  }), 'Failed to save the summary');
+}
+
 // Add advancement: draft proposals from a note (nothing is saved), then apply the ticked ones.
 export async function suggestWorkbookAdvancement(projectId, { text, noteId, date, source }) {
   return json(await authFetch(`/api/workbook/projects/${projectId}/advancements/suggest`, {

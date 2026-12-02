@@ -45,14 +45,15 @@
   let statusOpen = false;
   let exportOpen = false;
   let flagsOpen = false;
+  let moreOpen = false;
   let toast = '';
   let toastTimer;
 
   $: if (projectId && projectId !== lastProjectId) {
     lastProjectId = projectId;
-    tab = 'gate';
     mode = loadWorkbookMode(projectId);
     setWorkbookMode(mode);
+    tab = mode === 'standard' ? 'action' : 'gate';   // a standard project opens on Actions; a PM project opens on the stage gate
     load();
   }
 
@@ -245,10 +246,11 @@
   const openLinks = (kind, id, focus = '') => { linksModal = { kind, id, focus }; };
   const openLog = id => { logItemId = id; };
 
-  function advancementApplied(result) {
+  // keepOpen: the popup carries on to a meeting summary step, so it stays open and closes itself.
+  function advancementApplied(result, opts) {
     gate = result.gate;
     items = result.items;
-    advOpen = false;
+    if (!opts?.keepOpen) advOpen = false;
     say(`Applied ${result.applied} change${result.applied === 1 ? '' : 's'}.`);
   }
   function goToFlag(f) {
@@ -257,12 +259,13 @@
   }
 </script>
 
+<svelte:window on:click={() => (moreOpen = false)} on:keydown={e => { if (e.key === 'Escape') moreOpen = false; }} />
+
 <div class="wb">
   <header class="wb-header">
     <div>
-      <div class="wb-eyebrow">{project?.project_name || 'Project'} <span class="wb-beta">Beta</span></div>
       <div class="wb-titlerow">
-        <h1>Project Workbook</h1>
+        <span class="wb-beta">Beta</span>
         <select class="form-input wb-type" aria-label="Project type" value={mode} on:change={e => chooseMode(e.target.value)}>
           {#each WORKBOOK_MODES as m (m.id)}<option value={m.id} disabled={m.soon}>{m.label}{m.soon ? ' (coming soon)' : ''}</option>{/each}
         </select>
@@ -270,12 +273,19 @@
       {#if $terms.level(gateNo)}<p class="wb-sub">{$terms.level(gateNo)}</p>{/if}
     </div>
     <div class="wb-actions">
-      <button class="btn btn-secondary btn-sm" on:click={() => (flagsOpen = true)}>
+      <button class="btn btn-ghost btn-sm" on:click={() => (flagsOpen = true)}>
         Flags{#if flags.length}<span class="wb-flagcount">{flags.length}</span>{/if}
       </button>
-      <button class="btn btn-secondary btn-sm" on:click={() => (agendaOpen = true)}>Agenda</button>
       <button class="btn btn-secondary btn-sm" on:click={() => (statusOpen = true)}>Status reports</button>
-      <button class="btn btn-secondary btn-sm" on:click={() => (exportOpen = true)}>Export</button>
+      <div class="wb-menu">
+        <button class="btn btn-secondary btn-sm" aria-haspopup="menu" aria-expanded={moreOpen} on:click|stopPropagation={() => (moreOpen = !moreOpen)}>More <span aria-hidden="true">&#9662;</span></button>
+        {#if moreOpen}
+          <div class="wb-menu-list" role="menu">
+            <button class="wb-menu-item" role="menuitem" on:click={() => { moreOpen = false; agendaOpen = true; }}>Agenda</button>
+            <button class="wb-menu-item" role="menuitem" on:click={() => { moreOpen = false; exportOpen = true; }}>Export</button>
+          </div>
+        {/if}
+      </div>
       <button class="btn btn-primary btn-sm" on:click={() => (advOpen = true)}>Add advancement</button>
     </div>
   </header>
@@ -284,6 +294,8 @@
     {#each TABS as [key, label] (key)}
       <button class="wb-tab" class:active={tab === key} on:click={() => (tab = key)}>{label}<span class="wb-n">{counts[key]}</span></button>
     {/each}
+    <span class="wb-sep" aria-hidden="true"></span>
+    <span class="wb-soon">Coming soon</span>
     {#each LATER as [key, label] (key)}
       <button class="wb-tab wb-later" class:active={tab === key} on:click={() => (tab = key)}>{label}</button>
     {/each}
@@ -366,7 +378,7 @@
 
 {#if advOpen}
   <WorkbookAdvancementModal
-    {projectId} {gate} {items} {refs}
+    {projectId} {project} {gate} {items} {refs}
     onClose={() => (advOpen = false)}
     onApplied={advancementApplied}
   />
@@ -415,8 +427,8 @@
   .wb { padding: 1.25rem 1.5rem 3rem; display: flex; flex-direction: column; gap: 0.875rem; min-width: 0; }
   .wb-header { display: flex; justify-content: space-between; align-items: flex-end; gap: 1rem; flex-wrap: wrap; }
   .wb-header h1 { margin: 0.125rem 0 0; font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; color: var(--color-slate-900); }
-  .wb-eyebrow { font-size: 0.625rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--color-slate-400); }
-  .wb-beta { margin-left: 0.4rem; padding: 0.05rem 0.4rem; border-radius: var(--radius-pill); background: var(--color-badge-warning-bg); color: var(--color-badge-warning-fg); letter-spacing: 0.04em; }
+  .wb-eyebrow { font-size: 0.8125rem; font-weight: 500; color: var(--color-slate-500); }
+  .wb-beta { padding: 0.1rem 0.55rem; border-radius: var(--radius-pill); background: var(--color-badge-info-bg); color: var(--color-badge-info-fg); font-size: 0.6875rem; font-weight: 600; }
   .wb-sub { margin: 0.125rem 0 0; font-size: 0.85rem; color: var(--color-slate-500); }
   .wb-titlerow { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
   .wb-type { width: auto; padding: 0.3125rem 0.5rem; font-weight: 600; cursor: pointer; }
@@ -428,7 +440,13 @@
   .wb-tab:hover { color: var(--color-slate-800); }
   .wb-tab.active { color: var(--color-primary-600); border-bottom-color: var(--color-primary-600); }
   .wb-n { margin-left: 0.4rem; font-size: 0.72rem; font-weight: 500; color: var(--color-slate-400); }
-  .wb-later { opacity: 0.6; }
+  .wb-later { opacity: 1; color: var(--color-slate-400); font-weight: 500; }
+  .wb-sep { width: 1px; height: 1.25rem; background: var(--color-slate-300); align-self: center; margin: 0 0.5rem; }
+  .wb-soon { align-self: center; font-size: 0.75rem; color: var(--color-slate-400); margin-right: 0.25rem; }
+  .wb-menu { position: relative; }
+  .wb-menu-list { position: absolute; right: 0; top: calc(100% + var(--space-1)); z-index: 20; min-width: 9rem; display: flex; flex-direction: column; background: var(--color-white); border: 1px solid var(--color-slate-200); border-radius: var(--radius-md); box-shadow: var(--shadow-dropdown); padding: var(--space-1); }
+  .wb-menu-item { background: none; border: none; text-align: left; font-family: inherit; font-size: var(--font-size-sm); color: var(--color-slate-700); padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); cursor: pointer; }
+  .wb-menu-item:hover { background: var(--color-slate-100); }
 
   .wb-state { padding: 2rem; text-align: center; color: var(--color-slate-500); }
   .wb-error { color: var(--color-red-600); }

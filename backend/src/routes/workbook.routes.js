@@ -16,6 +16,8 @@ import {
   getNote,
   parseNoteFile,
   deleteNote,
+  draftNoteSummary,
+  saveNoteSummary,
   suggestAdvancement,
   applyAdvancement,
   draftStatusSummary,
@@ -48,6 +50,8 @@ router.get('/projects/:projectId/notes', listNotes);
 router.post('/projects/:projectId/notes/parse', upload.single('file'), parseNoteFile);
 router.get('/notes/:id', getNote);
 router.delete('/notes/:id', deleteNote);
+router.post('/notes/:id/summary', analysisLimiter, draftNoteSummary);
+router.put('/notes/:id/summary', saveNoteSummary);
 
 // Add advancement: draft proposals from a note, then apply the ticked ones
 router.post('/projects/:projectId/advancements/suggest', analysisLimiter, suggestAdvancement);

@@ -18,6 +18,7 @@ Rules:
 - Prefer updating an existing row over creating a new one. Only create a row for something genuinely not covered by an existing row.
 - "note" is one or two plain sentences saying what happened or was agreed, written in the team's own voice, with no date (the date is added for you). No em dashes.
 - Use an existing owner name where one fits.
+- Look for decisions as a separate pass over the whole notes, after you have dealt with actions and updates. A decision is something the people in the notes settled: a choice made between options, an approach agreed, an approval or sign-off given, or something confirmed ("we'll go with", "agreed", "let's do it that way", "the client confirmed", "happy to proceed", "we've decided"). Propose each one as a new row with type "decision", the choice itself as the subject (for example "Use the revised access route"), and in "text" who agreed it or why only if the notes say. A decision usually has an action after it: propose both, never one in place of the other. Do not file a decision as an update to an existing row, unless an existing decision row already records the same decision. A suggestion nobody accepted, an open question, or "we should consider" is not a decision.
 - Decisions are things agreed or decided in the notes. Issues are problems that have already happened. Risks are things that might happen. Actions are tasks someone must do.
 - Never propose a score for a gate question. For gate questions you may only add a short "note" for the comments column.
 - Only propose a link when the notes make the relationship clear: "parent_id" puts an action under a risk, or an issue under an action or risk. "add_gate_refs" attaches an item to gate questions.
@@ -87,6 +88,39 @@ ${JSON.stringify({ achieved, outstanding, issues })}`;
     outstanding: same(parsed.outstanding, outstanding),
     issues: same(parsed.issues, issues),
   };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Meeting summary: written after Add advancement has been applied, from the saved note.
+// Only restates what the notes say. It never rates or judges the project.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const MEETING_SUMMARY_PROMPT = `You write a meeting summary for a UK planning consultancy's project file. You get the notes or transcript of one meeting, call or email, and sometimes a list of the changes the team has already recorded from it.
+
+Rules:
+- Use only what is in the notes. Never invent attendees, dates, names, figures, decisions or reasons. If something is unclear, leave it out.
+- Write it so that someone who was not there can follow it later. Plain English, no em dashes, no filler. Say what was discussed and agreed, not who said what when.
+- Group by topic, not in the order people spoke. Merge anything repeated.
+- Finish with a "Decisions" section and an "Actions" section, each only if the notes contain any. List an action with its owner and date only where the notes give them. If a list of recorded changes is given, keep the summary consistent with it. Do not mention that changes were recorded or that a workbook exists.
+- Do not rate or judge the project: no red, amber or green, no "on track" or "at risk".
+
+Output an HTML fragment only: no code fences, no <html> or <body>, no title at the top. Use only <h2>, <h3>, <p>, <ul>, <li> and <strong>.`;
+
+export async function writeMeetingSummary({ noteText, noteDate, source, style, applied }) {
+  const detailed = style === 'detailed';
+  const length = detailed
+    ? 'LENGTH: Detailed, two to three pages. Give each topic its full context.'
+    : 'LENGTH: Brief, about one page. A two or three sentence overview, then short bullet points under topic headings.';
+  const recorded = Array.isArray(applied) && applied.length
+    ? `\n\nCHANGES ALREADY RECORDED FROM THESE NOTES:\n${applied.map(a => `- ${a}`).join('\n')}`
+    : '';
+  const content = `${length}\n\nNOTE DATE: ${noteDate || 'not given'}\nSOURCE: ${source || 'Meeting notes'}${recorded}\n\nNOTES:\n${String(noteText || '').slice(0, 80000)}`;
+
+  const raw = await callClaude(MEETING_SUMMARY_PROMPT + ANTI_AI_SLOP_BLOCK, content, undefined, detailed ? 6000 : 3000);
+  let html = String(raw || '').trim().replace(/^```(?:html)?\s*/i, '').replace(/```\s*$/, '').trim();
+  html = noEmDash(html);
+  if (!html) throw new Error('The summary came back empty. Try again.');
+  return html;
 }
 
 function extractJson(raw) {

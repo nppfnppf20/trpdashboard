@@ -5,16 +5,19 @@
   // Quote. The suggested values are editable before applying, including a gate question's 1 to 5 score and any
   // date: the AI never proposes a score, but you can set one here. Nothing is saved until Apply.
   import { onMount } from 'svelte';
-  import { listWorkbookNotes, getWorkbookNote, deleteWorkbookNote, parseWorkbookFile, suggestWorkbookAdvancement, applyWorkbookAdvancement } from '$lib/api/workbook.js';
+  import { listWorkbookNotes, getWorkbookNote, deleteWorkbookNote, parseWorkbookFile, suggestWorkbookAdvancement, applyWorkbookAdvancement, draftWorkbookNoteSummary, saveWorkbookNoteSummary } from '$lib/api/workbook.js';
+  import RichTextEditor from '$lib/components/planning/RichTextEditor.svelte';
   import { SOURCES, STATUSES, today, fmtLong, fmtShort, parentOptions } from './workbookUtils.js';
   import { terms } from './workbookTerms.js';
 
   export let projectId;
+  export let project = null;          // only used to name the exported Word file
   export let gate = [];
   export let items = [];
   export let refs = {};
   export let onClose = () => {};
-  export let onApplied = () => {};    // (workbook) - the refreshed { gate, items }
+  /** @type {(result: any, opts?: { keepOpen?: boolean }) => void} the refreshed { gate, items }; keepOpen when a summary step follows */
+  export let onApplied = () => {};
 
   let savedNotes = [];
   let noteId = null;          // set when the text came from a saved note
@@ -37,6 +40,15 @@
   let proposals = null;     // null = not drafted yet
   let showMissing = false;  // highlight new rows that still have no priority
   let priorityWarning = null;  // names of the new rows that still need one, shown in a popup
+  let defaultsOk = false;      // the person chose to save unset priorities as 2 (Medium)
+  let askSummary = false;      // the "also write a meeting summary?" popup
+
+  // Meeting summary step, shown after the changes are applied (or opened from the saved notes list). Written from the
+  // saved note, edited here, and only stored when Save summary is clicked.
+  const STYLE_KEY = 'trp.workbook.summaryStyle';
+  let summaryStyle = typeof localStorage !== 'undefined' && localStorage.getItem(STYLE_KEY) === 'detailed' ? 'detailed' : 'brief';
+  let sum = null;   // { noteId, title, date, html, loading, error, saved, key, applied, fromSaved }
+  let sumEditor;
 
   onMount(async () => {
     try { savedNotes = (await listWorkbookNotes(projectId)).notes; } catch { /* the picker is optional */ }
@@ -219,41 +231,175 @@
     return { op: 'link', item_id: p.it.id, patch: p.patch };
   }
 
-  async function apply() {
+  // Apply is two questions before anything is saved: priorities that are still unset (they default to 2, Medium, if the
+  // person carries on), then whether to also write a meeting summary. doApply does the saving.
+  function apply() {
     const missing = proposals.filter(p => p.on && needsPriority(p) && !hasPriority(p));
-    if (missing.length) {
+    if (missing.length && !defaultsOk) {
       showMissing = true;
       priorityWarning = missing.map(p => `${p.edit.subject || p.data.subject} (${p.data.type})`);
       return;
     }
-    const ops = proposals.filter(p => p.on).map(opFor).filter(Boolean);
+    priorityWarning = null;
+    if (!proposals.filter(p => p.on).map(opFor).some(Boolean)) { error = 'Nothing to apply. Tick a suggestion, or change a value.'; return; }
+    error = null;
+    askSummary = true;
+  }
+
+  // One line per applied change, so the summary agrees with what was recorded in the workbook.
+  function describe(p) {
+    const e = p.edit;
+    if (p.kind === 'new') return `New ${p.data.type}: ${e.subject}${(e.owner || '').trim() ? ` (owner ${e.owner.trim()})` : ''}${e.target ? `, target ${e.target}` : ''}`;
+    if (p.kind === 'item') return `Updated ${p.it.type} ${p.label}${(e.note || '').trim() ? `: ${e.note.trim()}` : ''}${e.status !== p.it.status ? ` (now ${e.status})` : ''}`;
+    if (p.kind === 'gate') return `${p.label}${(e.note || '').trim() ? `: ${e.note.trim()}` : ''}`;
+    return '';
+  }
+
+  async function doApply(wantSummary) {
+    askSummary = false;
+    const ticked = proposals.filter(p => p.on);
+    const ops = ticked.map(opFor).filter(Boolean);
+    for (const op of ops) {
+      if (op.op === 'new_item' && op.data.type !== 'decision' && ![1, 2, 3].includes(Number(op.data.priority))) op.data.priority = 2;
+    }
     if (!ops.length) { error = 'Nothing to apply. Tick a suggestion, or change a value.'; return; }
+    const appliedLines = ticked.filter(p => opFor(p)).map(describe).filter(Boolean);
     applying = true;
     error = null;
     try {
-      const result = await applyWorkbookAdvancement(projectId, { ops, date, source, summary, noteId, saveNote: keepCopy && !noteId, noteText, noteTitle });
-      onApplied(result);
+      // A summary lives on the saved note, so the note is kept whenever one is wanted.
+      const result = await applyWorkbookAdvancement(projectId, { ops, date, source, summary, noteId, saveNote: !noteId && (keepCopy || wantSummary), noteText, noteTitle });
+      if (!wantSummary || !result.note_id) { onApplied(result); return; }
+      onApplied(result, { keepOpen: true });
+      applying = false;
+      startSummary({ noteId: result.note_id, title: noteTitle.trim() || `${source} ${date}`, date, applied: appliedLines });
     } catch (err) {
       error = err.message;
       applying = false;
     }
   }
 
-  function onKey(e) { if (e.key === 'Escape' && !drafting && !applying) onClose(); }
+  // ── Meeting summary ──
+  function setStyle(s) {
+    summaryStyle = s === 'detailed' ? 'detailed' : 'brief';
+    try { localStorage.setItem(STYLE_KEY, summaryStyle); } catch { /* remembering the choice is optional */ }
+  }
+
+  async function runSummary() {
+    sum = { ...sum, loading: true, error: null };
+    try {
+      const r = await draftWorkbookNoteSummary(sum.noteId, { style: summaryStyle, applied: sum.applied });
+      sum = { ...sum, html: r.html, loading: false, saved: false, key: sum.key + 1 };
+    } catch (err) {
+      sum = { ...sum, loading: false, error: err.message };
+    }
+  }
+
+  function startSummary(init) {
+    sum = { html: '', loading: false, error: null, saved: false, key: 0, applied: [], fromSaved: false, ...init };
+    runSummary();
+  }
+
+  // From the saved notes list: show the stored summary, or write one if the note has none yet.
+  async function openSummary(n) {
+    error = null;
+    try {
+      const full = await getWorkbookNote(n.id);
+      if (full.summary_html) {
+        setStyle(full.summary_style);
+        sum = { noteId: full.id, title: full.title, date: full.note_date, html: full.summary_html, loading: false, error: null, saved: true, key: 0, applied: [], fromSaved: true };
+      } else {
+        startSummary({ noteId: full.id, title: full.title, date: full.note_date, fromSaved: true });
+      }
+    } catch (err) {
+      error = err.message;
+    }
+  }
+
+  async function saveSummary() {
+    const html = sumEditor?.getHTML() ?? sum.html;
+    sum = { ...sum, error: null };
+    try {
+      await saveWorkbookNoteSummary(sum.noteId, { html, style: summaryStyle });
+      sum = { ...sum, html, saved: true };
+      savedNotes = savedNotes.map(n => (n.id === sum.noteId ? { ...n, has_summary: true } : n));
+    } catch (err) {
+      sum = { ...sum, error: err.message };
+    }
+  }
+
+  const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  async function exportSummary() {
+    try {
+      const [{ exportHtmlToWord }, { buildExportFilename }] = await Promise.all([
+        import('$lib/services/planningDeliverablesExport.js'),
+        import('$lib/services/exportFilename.js'),
+      ]);
+      const body = sumEditor?.getHTML() ?? sum.html;
+      const html = `<h1>${esc(sum.title)}</h1>${sum.date ? `<p>${esc(fmtLong(sum.date))}</p>` : ''}${body}`;
+      const custom = sum.title && !/ \d{4}-\d{2}-\d{2}$/.test(sum.title);
+      await exportHtmlToWord(html, buildExportFilename(project || 'Project', custom ? `${sum.title} summary` : 'Meeting summary'), '/basicdocument.docx');
+    } catch (err) {
+      sum = { ...sum, error: err.message };
+    }
+  }
+
+  function closeSummary() {
+    if (sum.loading) return;
+    if (!sum.saved && sum.html && !confirm('Close without saving the summary?')) return;
+    if (sum.fromSaved) sum = null;
+    else onClose();
+  }
+
+  function onKey(e) {
+    if (e.key !== 'Escape') return;
+    if (sum) { closeSummary(); return; }
+    if (!drafting && !applying) onClose();
+  }
 </script>
 
 <svelte:window on:keydown={onKey} />
 
-<div class="wa-backdrop" on:click|self={() => !drafting && !applying && onClose()} role="presentation">
-  <div class="wa-modal" role="dialog" aria-modal="true" aria-label="Add advancement">
+<div class="wa-backdrop" on:click|self={() => (sum ? closeSummary() : !drafting && !applying && onClose())} role="presentation">
+  <div class="wa-modal" role="dialog" aria-modal="true" aria-label={sum ? 'Meeting summary' : 'Add advancement'}>
     <div class="wa-head">
       <div>
         <div class="wa-eyebrow">Project Workbook</div>
-        <h2>Add advancement</h2>
+        <h2>{sum ? 'Meeting summary' : 'Add advancement'}</h2>
       </div>
-      <button class="btn btn-secondary btn-sm" on:click={onClose} disabled={drafting || applying}>Close</button>
+      {#if sum}
+        <button class="btn btn-secondary btn-sm" on:click={closeSummary} disabled={sum.loading}>{sum.fromSaved ? 'Back' : 'Close'}</button>
+      {:else}
+        <button class="btn btn-secondary btn-sm" on:click={onClose} disabled={drafting || applying}>Close</button>
+      {/if}
     </div>
 
+    {#if sum}
+      <div class="wa-body">
+        <p class="wa-summary"><strong>{sum.title}</strong>{#if sum.date} · {fmtLong(sum.date)}{/if}</p>
+        {#if !sum.fromSaved}<p class="wa-hint">The workbook has been updated. This summary is only stored when you click Save summary.</p>{/if}
+        <div class="wa-sumbar">
+          <label class="wa-field"><span class="form-label">Length</span>
+            <select class="form-input" value={summaryStyle} on:change={e => setStyle(e.target.value)} disabled={sum.loading}>
+              <option value="brief">Brief</option><option value="detailed">Detailed</option>
+            </select>
+          </label>
+          <button class="btn btn-secondary btn-sm" on:click={runSummary} disabled={sum.loading}>{sum.html || sum.error ? 'Write it again' : 'Write summary'}</button>
+        </div>
+        {#if sum.error}<div class="wa-error">{sum.error}</div>{/if}
+        {#if sum.loading}
+          <div class="wa-note">Writing the summary…</div>
+        {:else if sum.html}
+          {#key sum.key}
+            <div class="wa-editor"><RichTextEditor bind:this={sumEditor} content={sum.html} placeholder="Meeting summary…" fullHeight={false} on:change={() => { if (sum.saved) sum = { ...sum, saved: false }; }} /></div>
+          {/key}
+        {/if}
+      </div>
+      <div class="wa-foot">
+        <button class="btn btn-secondary btn-sm" on:click={exportSummary} disabled={sum.loading || !sum.html}>Export to Word</button>
+        <button class="btn btn-primary btn-sm" on:click={saveSummary} disabled={sum.loading || !sum.html || sum.saved}>{sum.saved ? 'Saved' : 'Save summary'}</button>
+      </div>
+    {:else}
     <div class="wa-body">
       <div class="wa-three">
         <label class="wa-field"><span class="form-label">Date</span><input class="form-input" type="date" bind:value={date}></label>
@@ -317,6 +463,7 @@
             <div class="wa-saved-row">
               <div class="wa-saved-main"><strong>{n.title}</strong><span>{fmtLong(n.note_date)} · {n.source}</span></div>
               <button type="button" class="btn btn-secondary btn-sm" on:click={() => useSaved(n.id)}>Use</button>
+              <button type="button" class="btn btn-secondary btn-sm" on:click={() => openSummary(n)}>{n.has_summary ? 'Summary' : 'Write summary'}</button>
               <button type="button" class="wa-saved-del" class:armed={armedNoteId === n.id} on:click={() => armDelete(n.id)}>{armedNoteId === n.id ? 'Sure?' : 'Delete'}</button>
             </div>
           {:else}
@@ -449,16 +596,40 @@
         <button class="btn btn-primary btn-sm" on:click={apply} disabled={applying || !ticked}>{applying ? 'Applying…' : `Apply ${ticked} selected`}</button>
       {/if}
     </div>
+    {/if}
   </div>
 </div>
 
 {#if priorityWarning}
   <div class="wa-alert-backdrop" on:click|self={() => (priorityWarning = null)} role="presentation">
-    <div class="wa-alert" role="alertdialog" aria-modal="true" aria-label="Priority needed">
-      <h3>Priority needed</h3>
-      <p>You need to either select a priority or remove the item for:</p>
+    <div class="wa-alert" role="alertdialog" aria-modal="true" aria-label="Priority not set">
+      <h3>Priority not set</h3>
+      <p>These new rows have no priority:</p>
       <ul>{#each priorityWarning as name (name)}<li>{name}</li>{/each}</ul>
-      <div class="wa-alert-foot"><button class="btn btn-primary btn-sm" on:click={() => (priorityWarning = null)}>Back to the suggestions</button></div>
+      <p>If you don't pick one, each of them is saved as priority 2 (Medium). Do you want to continue and save, or go back and set them?</p>
+      <div class="wa-alert-foot">
+        <button class="btn btn-secondary btn-sm" on:click={() => (priorityWarning = null)}>Go back and set them</button>
+        <button class="btn btn-primary btn-sm" on:click={() => { defaultsOk = true; apply(); }}>Save with Medium (2)</button>
+      </div>
+    </div>
+  </div>
+{/if}
+
+{#if askSummary}
+  <div class="wa-alert-backdrop" on:click|self={() => (askSummary = false)} role="presentation">
+    <div class="wa-alert" role="alertdialog" aria-modal="true" aria-label="Meeting summary">
+      <h3>Also write a meeting summary?</h3>
+      <p>The workbook is updated either way. A summary is written from these notes after that, and you can edit it, save it and export it to Word.</p>
+      <label class="wa-field wa-ask-style"><span class="form-label">Length</span>
+        <select class="form-input" value={summaryStyle} on:change={e => setStyle(e.target.value)}>
+          <option value="brief">Brief</option><option value="detailed">Detailed</option>
+        </select>
+      </label>
+      <div class="wa-alert-foot">
+        <button class="btn btn-secondary btn-sm" on:click={() => (askSummary = false)}>Cancel</button>
+        <button class="btn btn-secondary btn-sm" on:click={() => doApply(false)}>Update workbook only</button>
+        <button class="btn btn-primary btn-sm" on:click={() => doApply(true)}>Update and write summary</button>
+      </div>
     </div>
   </div>
 {/if}
@@ -540,7 +711,11 @@
   .wa-alert h3 { margin: 0 0 0.5rem; font-size: 1.05rem; font-weight: 600; color: var(--color-slate-800); }
   .wa-alert p { margin: 0 0 0.5rem; font-size: 0.875rem; color: var(--color-slate-600); }
   .wa-alert ul { margin: 0 0 1rem; padding-left: 1.25rem; font-size: 0.875rem; color: var(--color-slate-800); font-weight: 500; }
-  .wa-alert-foot { display: flex; justify-content: flex-end; }
+  .wa-alert-foot { display: flex; justify-content: flex-end; gap: 0.5rem; flex-wrap: wrap; }
+  .wa-ask-style { margin-bottom: 1rem; max-width: 10rem; }
+  .wa-sumbar { display: flex; align-items: flex-end; gap: 0.75rem; }
+  .wa-sumbar .wa-field { width: 10rem; }
+  .wa-editor { border: 1px solid var(--color-slate-200); border-radius: var(--radius-md); min-height: 18rem; }
   .wa-foot { display: flex; justify-content: flex-end; gap: 0.5rem; padding: 0.875rem 1.75rem; border-top: 1px solid var(--color-slate-200); }
   @media (max-width: 48rem) { .wa-edit { grid-template-columns: 1fr; } }
   @media (max-width: 36rem) { .wa-three { grid-template-columns: 1fr; } .wa-grid { grid-template-columns: 1fr; padding-left: 0; } }

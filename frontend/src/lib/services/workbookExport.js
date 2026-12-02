@@ -62,7 +62,7 @@ export function buildActionSummaryRows(items) {
       action: i.text || '',
       target: fmtDate(closed ? closedOn(i) : i.target),
       resp: i.owner || '',
-      update: last ? `${fmtDate(last.date)}: ${last.text}` : 'No update logged.',
+      update: last ? `${fmtDate(last.date)}: ${last.text}` : '',
       status: i.status,
     };
   };
