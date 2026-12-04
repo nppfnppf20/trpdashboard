@@ -4,6 +4,7 @@
   import { authFetch } from '$lib/api/client.js';
   import { getPlanningStagesOverview } from '$lib/api/planningStages.js';
   import ProjectStageTracker from './ProjectStageTracker.svelte';
+  import ProjectPeopleView from './ProjectPeopleView.svelte';
   import {
     editModalOpen, createProjectModalOpen,
     openEditModal as openSharedEditModal
@@ -16,6 +17,7 @@
   let sortColumn = 'created_at';
   let sortDirection = 'desc';
   // 'stage' (planning stage squares, opens by default) or 'info' (all the project detail columns)
+  // or 'people' (who is on what)
   let view = 'stage';
 
   // Top scrollbar mirror
@@ -200,6 +202,7 @@
   <div class="view-tabs" role="tablist">
     <button class="view-tab" class:active={view === 'stage'} role="tab" aria-selected={view === 'stage'} on:click={() => (view = 'stage')}>Stage view</button>
     <button class="view-tab" class:active={view === 'info'} role="tab" aria-selected={view === 'info'} on:click={() => (view = 'info')}>Table view</button>
+    <button class="view-tab" class:active={view === 'people'} role="tab" aria-selected={view === 'people'} on:click={() => (view = 'people')}>People view</button>
   </div>
 
   {#if loading}
@@ -223,6 +226,8 @@
     </div>
   {:else if view === 'stage'}
     <ProjectStageTracker projects={sortedProjects} {stageMap} {stagesLoaded} />
+  {:else if view === 'people'}
+    <ProjectPeopleView projects={sortedProjects} />
   {:else}
     <div class="top-scroller" bind:this={topScroller} on:scroll={onTopScroll}>
       <div style="width: {phantomWidth}px; height: 1px;"></div>
