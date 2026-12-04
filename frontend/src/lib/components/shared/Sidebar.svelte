@@ -23,6 +23,7 @@
     { href: '/policy', label: 'Policy', icon: 'la-newspaper' },
     { href: '/company-policies', label: 'Dolphin', icon: 'la-book' },
     { href: '/meeting-notes', label: 'Meeting Notes', icon: 'la-file-signature' },
+    { href: '/workbook-beta', label: 'Workbook (Beta)', icon: 'la-clipboard-list' },
     { href: '/webscraper', label: 'Scraper', icon: 'la-database' }
   ];
   // Global pages still being built, tucked into a collapsed folder.

@@ -1,5 +1,6 @@
 import { pool } from '../db.js';
 import { parseFile } from '../services/parser.service.js';
+import { splitTranscript, detectProjects, MAX_SPLIT_CHARS } from '../services/workbookSplit.service.js';
 import { suggestWorkbookUpdates, writeStatusSummary, writeMeetingSummary } from '../services/workbook.service.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -438,6 +439,48 @@ export async function saveNoteSummary(req, res) {
     res.json({ ok: true, summary_at: row.summary_at });
   } catch (err) {
     console.error('workbook.saveNoteSummary error:', err);
+    res.status(500).json({ error: err.message });
+  }
+}
+
+// ── Multi-project: split one transcript by project. Nothing is stored. ──────────
+
+// Empty details are left out so the model only sees what helps it recognise a project.
+const withoutBlanks = r => Object.fromEntries(Object.entries(r).filter(([, v]) => v != null && v !== '' && !(Array.isArray(v) && !v.length)));
+
+// No projects ticked: suggest which of them the meeting covered. The person confirms before anything is split.
+export async function findProjects(req, res) {
+  try {
+    const text = str(req.body?.text);
+    if (text.trim().length < 20) return res.status(400).json({ error: 'Add the transcript first' });
+    if (text.length > MAX_SPLIT_CHARS) return res.status(400).json({ error: `That is too long to read in one go (limit ${MAX_SPLIT_CHARS.toLocaleString('en-GB')} characters)` });
+    const { rows } = await pool.query(
+      `SELECT id, project_id AS code, project_name AS name, client, client_spv_name AS applicant, address,
+              local_planning_authority AS authority
+       FROM public.projects ORDER BY id`);
+    res.json({ projects: await detectProjects({ text, agenda: str(req.body?.agenda), projects: rows.map(withoutBlanks) }) });
+  } catch (err) {
+    console.error('workbook.findProjects error:', err);
+    res.status(500).json({ error: err.message });
+  }
+}
+
+export async function splitByProject(req, res) {
+  try {
+    const text = str(req.body?.text);
+    if (text.trim().length < 20) return res.status(400).json({ error: 'Add the transcript first' });
+    if (text.length > MAX_SPLIT_CHARS) return res.status(400).json({ error: `That is too long to split in one go (limit ${MAX_SPLIT_CHARS.toLocaleString('en-GB')} characters)` });
+    const ids = Array.isArray(req.body?.project_ids) ? [...new Set(req.body.project_ids.map(intOrNull).filter(v => v != null))].slice(0, 30) : [];
+    if (!ids.length) return res.status(400).json({ error: 'Tick the projects covered in the meeting' });
+    const { rows } = await pool.query(
+      `SELECT id, project_id AS code, project_name AS name, client, client_spv_name AS applicant, address,
+              local_planning_authority AS authority, project_lead AS lead, project_manager AS manager
+       FROM public.projects WHERE id = ANY($1::int[])`, [ids]);
+    if (!rows.length) return res.status(404).json({ error: 'Projects not found' });
+    const projects = rows.map(withoutBlanks);
+    res.json({ blocks: await splitTranscript({ text, agenda: str(req.body?.agenda), projects }) });
+  } catch (err) {
+    console.error('workbook.splitByProject error:', err);
     res.status(500).json({ error: err.message });
   }
 }

@@ -10,7 +10,8 @@
 
   /** @type {{ noteId: number, title: string, date: string, html?: string, applied?: string[], fromSaved?: boolean }} */
   export let note;
-  export let project = null;          // only used to name the exported Word file
+  /** @type {any} only used to name the exported Word file */
+  export let project = null;
   export let loading = false;         // bind to disable the parent's close button while writing
   export let onClose = () => {};
   /** @type {(noteId: number) => void} */

@@ -15,6 +15,8 @@
   export let keepCopy = true;        // keep a copy of the notes on the workbook (stored when Apply is clicked)
   export let noteTitle = '';
   export let showSaved = true;       // the saved notes dropdown and list (they belong to one project)
+  export let showKeep = true;        // the "keep a copy of these notes" line
+  export let placeholder = 'Paste meeting notes, an email or a transcript. Claude suggests updates to existing rows and any new actions, risks, issues or decisions. Nothing is saved until you apply it.';
   export let onChanged = () => {};   // different text was loaded, so earlier suggestions no longer apply
   /** @type {(message: string | null) => void} */
   export let onError = () => {};
@@ -138,10 +140,11 @@
 {#if mode === 'paste'}
   <label class="wa-field">
     <span class="form-label">Notes or transcript</span>
-    <textarea class="form-input wa-text" rows="7" bind:value={noteText} on:input={() => { noteId = null; }} placeholder="Paste meeting notes, an email or a transcript. Claude suggests updates to existing rows and any new actions, risks, issues or decisions. Nothing is saved until you apply it."></textarea>
+    <textarea class="form-input wa-text" rows="7" bind:value={noteText} on:input={() => { noteId = null; }} {placeholder}></textarea>
   </label>
 {/if}
 
+{#if showKeep}
 <div class="wa-keep">
   {#if noteId}
     <span class="wa-keep-note">These notes are already saved on the workbook.</span>
@@ -153,6 +156,7 @@
     <span class="wa-keep-note">{keepCopy ? 'Saved when you click Apply, not before.' : 'Nothing is kept. The changes are still applied.'}</span>
   {/if}
 </div>
+{/if}
 
 {#if showSaved}
 <div class="wa-saved">

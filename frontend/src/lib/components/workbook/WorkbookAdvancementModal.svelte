@@ -3,12 +3,13 @@
   // optionally write a meeting summary. Nothing is saved until Apply. This file only runs the sequence; the note
   // box, the review list and the summary are their own components so other pages can use them.
   import '$lib/styles/workbook-advancement.css';
-  import { getWorkbookNote, suggestWorkbookAdvancement, applyWorkbookAdvancement } from '$lib/api/workbook.js';
+  import { getWorkbookNote, suggestWorkbookAdvancement } from '$lib/api/workbook.js';
   import WorkbookNoteInput from './WorkbookNoteInput.svelte';
   import WorkbookProposalReview from './WorkbookProposalReview.svelte';
   import WorkbookSummaryPanel from './WorkbookSummaryPanel.svelte';
-  import { buildProposals, missingPriorities, applyPlan } from './workbookProposals.js';
-  import { summaryStyle, setSummaryStyle } from './workbookSummaryStyle.js';
+  import WorkbookApplyFlow from './WorkbookApplyFlow.svelte';
+  import { buildProposals } from './workbookProposals.js';
+  import { setSummaryStyle } from './workbookSummaryStyle.js';
   import { today, fmtLong } from './workbookUtils.js';
   import { terms } from './workbookTerms.js';
 
@@ -36,9 +37,7 @@
   let summary = '';
   let proposals = null;     // null = not drafted yet
   let showMissing = false;  // highlight new rows that still have no priority
-  let priorityWarning = null;  // names of the new rows that still need one, shown in a popup
-  let defaultsOk = false;      // the person chose to save unset priorities as 2 (Medium)
-  let askSummary = false;      // the "also write a meeting summary?" popup
+  let flow;                 // WorkbookApplyFlow
 
   let sum = null;           // the note being summarised, while the summary step is showing
   let sumLoading = false;
@@ -65,38 +64,11 @@
     }
   }
 
-  // Apply is two questions before anything is saved: priorities that are still unset (they default to 2, Medium, if the
-  // person carries on), then whether to also write a meeting summary. doApply does the saving.
-  function apply() {
-    const missing = missingPriorities(proposals);
-    if (missing.length && !defaultsOk) {
-      showMissing = true;
-      priorityWarning = missing;
-      return;
-    }
-    priorityWarning = null;
-    if (!applyPlan(proposals).ops.length) { error = 'Nothing to apply. Tick a suggestion, or change a value.'; return; }
-    error = null;
-    askSummary = true;
-  }
-
-  async function doApply(wantSummary) {
-    askSummary = false;
-    const { ops, lines } = applyPlan(proposals);
-    if (!ops.length) { error = 'Nothing to apply. Tick a suggestion, or change a value.'; return; }
-    applying = true;
-    error = null;
-    try {
-      // A summary lives on the saved note, so the note is kept whenever one is wanted.
-      const result = await applyWorkbookAdvancement(projectId, { ops, date, source, summary, noteId, saveNote: !noteId && (keepCopy || wantSummary), noteText, noteTitle });
-      if (!wantSummary || !result.note_id) { onApplied(result); return; }
-      onApplied(result, { keepOpen: true });
-      applying = false;
-      sum = { noteId: result.note_id, title: noteTitle.trim() || `${source} ${date}`, date, applied: lines };
-    } catch (err) {
-      error = err.message;
-      applying = false;
-    }
+  // The popup stays open for the summary step when one is wanted.
+  function applied(result, { wantSummary, lines }) {
+    if (!wantSummary) { onApplied(result); return; }
+    onApplied(result, { keepOpen: true });
+    sum = { noteId: result.note_id, title: noteTitle.trim() || `${source} ${date}`, date, applied: lines };
   }
 
   // From the saved notes list: show the stored summary, or write one if the note has none yet.
@@ -160,43 +132,12 @@
       <div class="wa-foot">
         <button class="btn btn-secondary btn-sm" on:click={draft} disabled={drafting || applying}>{proposals ? 'Suggest again' : 'Suggest updates'}</button>
         {#if proposals && proposals.length}
-          <button class="btn btn-primary btn-sm" on:click={apply} disabled={applying || !ticked}>{applying ? 'Applying…' : `Apply ${ticked} selected`}</button>
+          <button class="btn btn-primary btn-sm" on:click={() => flow.apply()} disabled={applying || !ticked}>{applying ? 'Applying…' : `Apply ${ticked} selected`}</button>
         {/if}
       </div>
     </div>
   </div>
 </div>
 
-{#if priorityWarning}
-  <div class="wa-alert-backdrop" on:click|self={() => (priorityWarning = null)} role="presentation">
-    <div class="wa-alert" role="alertdialog" aria-modal="true" aria-label="Priority not set">
-      <h3>Priority not set</h3>
-      <p>These new rows have no priority:</p>
-      <ul>{#each priorityWarning as name (name)}<li>{name}</li>{/each}</ul>
-      <p>If you don't pick one, each of them is saved as priority 2 (Medium). Do you want to continue and save, or go back and set them?</p>
-      <div class="wa-alert-foot">
-        <button class="btn btn-secondary btn-sm" on:click={() => (priorityWarning = null)}>Go back and set them</button>
-        <button class="btn btn-primary btn-sm" on:click={() => { defaultsOk = true; apply(); }}>Save with Medium (2)</button>
-      </div>
-    </div>
-  </div>
-{/if}
-
-{#if askSummary}
-  <div class="wa-alert-backdrop" on:click|self={() => (askSummary = false)} role="presentation">
-    <div class="wa-alert" role="alertdialog" aria-modal="true" aria-label="Meeting summary">
-      <h3>Also write a meeting summary?</h3>
-      <p>The workbook is updated either way. A summary is written from these notes after that, and you can edit it, save it and export it to Word.</p>
-      <label class="wa-field wa-ask-style"><span class="form-label">Length</span>
-        <select class="form-input" value={$summaryStyle} on:change={e => setSummaryStyle(e.target.value)}>
-          <option value="brief">Brief</option><option value="detailed">Detailed</option>
-        </select>
-      </label>
-      <div class="wa-alert-foot">
-        <button class="btn btn-secondary btn-sm" on:click={() => (askSummary = false)}>Cancel</button>
-        <button class="btn btn-secondary btn-sm" on:click={() => doApply(false)}>Update workbook only</button>
-        <button class="btn btn-primary btn-sm" on:click={() => doApply(true)}>Update and write summary</button>
-      </div>
-    </div>
-  </div>
-{/if}
+<WorkbookApplyFlow bind:this={flow} bind:showMissing bind:applying {projectId} {proposals} {summary}
+  note={{ noteId, noteText, noteTitle, date, source, keepCopy }} onError={m => (error = m)} onApplied={applied} />

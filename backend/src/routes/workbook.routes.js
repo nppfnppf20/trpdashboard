@@ -18,6 +18,8 @@ import {
   deleteNote,
   draftNoteSummary,
   saveNoteSummary,
+  splitByProject,
+  findProjects,
   suggestAdvancement,
   applyAdvancement,
   draftStatusSummary,
@@ -48,6 +50,10 @@ router.delete('/progress/:id', deleteProgress);
 // The workbook's own meeting notes
 router.get('/projects/:projectId/notes', listNotes);
 router.post('/projects/:projectId/notes/parse', upload.single('file'), parseNoteFile);
+// Multi-project page: read a file with no project chosen yet, and split a transcript by project
+router.post('/notes/parse', upload.single('file'), parseNoteFile);
+router.post('/split', analysisLimiter, splitByProject);
+router.post('/split/projects', analysisLimiter, findProjects);
 router.get('/notes/:id', getNote);
 router.delete('/notes/:id', deleteNote);
 router.post('/notes/:id/summary', analysisLimiter, draftNoteSummary);

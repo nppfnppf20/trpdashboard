@@ -67,7 +67,8 @@ export async function getWorkbookNote(id) {
 export async function parseWorkbookFile(projectId, file) {
   const form = new FormData();
   form.append('file', file);
-  return json(await authFetch(`/api/workbook/projects/${projectId}/notes/parse`, { method: 'POST', body: form }), 'Could not read that file');
+  const url = projectId ? `/api/workbook/projects/${projectId}/notes/parse` : '/api/workbook/notes/parse';
+  return json(await authFetch(url, { method: 'POST', body: form }), 'Could not read that file');
 }
 
 export async function deleteWorkbookNote(id) {
@@ -86,6 +87,20 @@ export async function saveWorkbookNoteSummary(noteId, { html, style }) {
   return json(await authFetch(`/api/workbook/notes/${noteId}/summary`, {
     method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify({ html, style }),
   }), 'Failed to save the summary');
+}
+
+// Multi-project, nothing ticked: which projects were talked about. Resolves { projects: [{ id, heard_as, sure }] }.
+export async function findWorkbookProjects({ text, agenda }) {
+  return json(await authFetch('/api/workbook/split/projects', {
+    method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ text, agenda }),
+  }), 'Failed to find the projects');
+}
+
+// Multi-project: split a transcript into blocks by project. Resolves { blocks: [{ units, projects, topic, sure }] }.
+export async function splitWorkbookTranscript({ text, agenda, projectIds }) {
+  return json(await authFetch('/api/workbook/split', {
+    method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ text, agenda, project_ids: projectIds }),
+  }), 'Failed to split the transcript');
 }
 
 // Add advancement: draft proposals from a note (nothing is saved), then apply the ticked ones.

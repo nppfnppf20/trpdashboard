@@ -46,6 +46,9 @@ const BY_MODE = { pm: PM, standard: STANDARD };
 
 export const terms = writable(PM);
 
+/** The wording for a mode, without changing what is on screen. */
+export const termsFor = mode => BY_MODE[mode] || PM;
+
 export const isChoosable = mode => BY_MODE[mode] != null;
 
 /** Switch the wording. An unknown or not-yet-available mode falls back to the PM wording. */
