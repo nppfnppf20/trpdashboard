@@ -1,5 +1,6 @@
 import { pool } from '../db.js';
 import { parseFile } from '../services/parser.service.js';
+import { ownerUserIds, projectTeamIds } from '../services/workbookOwners.js';
 import { splitTranscript, detectProjects, MAX_SPLIT_CHARS } from '../services/workbookSplit.service.js';
 import { suggestWorkbookUpdates, writeStatusSummary, writeMeetingSummary } from '../services/workbook.service.js';
 
@@ -74,6 +75,60 @@ async function loadItem(db, id) {
   if (!item) return null;
   const { rows: progress } = await db.query(`SELECT ${PROGRESS_SELECT} FROM public.workbook_progress WHERE item_id = $1 ORDER BY entry_date, id`, [id]);
   return withLogs([item], progress)[0];
+}
+
+// Workbook actions in the shape of meeting actions, so both can be listed together.
+// ?project_ids=1,2 for those projects, or ?user_id= for every action that person owns. ?status=pending|complete.
+export async function listActions(req, res) {
+  const userId = str(req.query.user_id).trim();
+  const projectIds = str(req.query.project_ids).split(',').map(intOrNull).filter(n => n != null);
+  if (!userId && !projectIds.length) return res.json([]);
+
+  const where = [`i.item_type = 'action'`];
+  const params = [];
+  if (!userId) { params.push(projectIds); where.push(`i.project_id = ANY($${params.length}::int[])`); }
+  if (req.query.status === 'pending') where.push(`i.status <> 'completed'`);
+  if (req.query.status === 'complete') where.push(`i.status = 'completed'`);
+
+  try {
+    const [{ rows }, { rows: users }] = await Promise.all([
+      pool.query(
+        `SELECT i.id, i.project_id, p.project_name, i.subject, i.body, i.owner, i.status,
+                p.project_director, p.project_lead, p.project_manager,
+                p.project_director_user_id, p.project_lead_user_id, p.project_manager_user_id,
+                to_char(i.target_on, 'YYYY-MM-DD') AS target,
+                COALESCE((SELECT json_agg(json_build_object('id', w.id, 'update_type', 'progress', 'update_text', w.body,
+                            'created_at', to_char(w.entry_date, 'YYYY-MM-DD')) ORDER BY w.entry_date, w.id)
+                          FROM public.workbook_progress w WHERE w.item_id = i.id), '[]'::json) AS updates
+         FROM public.workbook_items i
+         JOIN public.projects p ON p.id = i.project_id
+         WHERE ${where.join(' AND ')}
+         ORDER BY i.target_on NULLS LAST, i.project_id, i.seq`,
+        params
+      ),
+      pool.query(`SELECT id, display_name FROM public.user_profiles`),
+    ]);
+
+    const actions = rows.map(r => ({
+      id: `wb-${r.id}`,
+      source: 'workbook',
+      workbook_item_id: r.id,
+      project_id: r.project_id,
+      project_name: r.project_name,
+      has_subject: !!r.subject,
+      action_text: r.subject || r.body,
+      notes: r.subject ? r.body : '',
+      owner: r.owner,
+      owner_user_ids: ownerUserIds(r.owner, users, projectTeamIds(r, users)),
+      due_date: r.target,
+      status: r.status === 'completed' ? 'complete' : 'pending',
+      updates: r.updates,
+    }));
+    res.json(userId ? actions.filter(a => a.owner_user_ids.includes(userId)) : actions);
+  } catch (err) {
+    console.error('workbook.listActions error:', err);
+    res.status(500).json({ error: 'Failed to load workbook actions' });
+  }
 }
 
 // A parent must be a risk (for an action) or an action / risk (for an issue) in the same project, and not the item itself.

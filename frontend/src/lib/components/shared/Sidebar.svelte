@@ -163,10 +163,10 @@
 </script>
 
 <div class="sidebar">
-  <div class="brand">
+  <a class="brand" href="/" on:click={goToGlobalPage} title="Home: all projects">
     <img class="brand-mark" src="/logo.png" alt="TRP logo" />
     <div class="brand-name">TRP Dashboard</div>
-  </div>
+  </a>
 
   <div class="nav-scroll">
     <div class="switcher-wrap">
@@ -363,6 +363,7 @@
   }
 
   .brand {
+    text-decoration: none;
     display: flex;
     align-items: center;
     gap: var(--space-2);

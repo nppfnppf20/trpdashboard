@@ -1,10 +1,9 @@
 <script>
-  import { isActionMine } from '$lib/utils/actionOwnership.js';
   import ProgrammeTab from '$lib/components/projects/ProgrammeTab.svelte';
   import ActionsModal from './ActionsModal.svelte';
   import AddMeetingActionModal from './AddMeetingActionModal.svelte';
   import MeetingActionsList from '$lib/components/projects/MeetingActionsList.svelte';
-  import { getMeetingActions } from '$lib/api/meetingNotes.js';
+  import { loadCombinedActions } from '$lib/api/combinedActions.js';
   import ViewDateModal from '$lib/components/admin-console/ViewDateModal.svelte';
   import AddKeyDateModal from '$lib/components/admin-console/AddKeyDateModal.svelte';
   import { getConditionsData, updateConditionKeyDate, deleteConditionKeyDate } from '$lib/api/conditions.js';
@@ -12,7 +11,7 @@
   import { getConsultationData, updateConsultationKeyDate, deleteConsultationKeyDate } from '$lib/api/consultation.js';
   import { getProgrammeEvents, updateProgrammeEvent, deleteProgrammeEvent } from '$lib/api/quotes.js';
   import { updateProjectMilestoneResolved } from '$lib/api/projects.js';
-  import { keyDatesVersion, actionsVersion, bumpKeyDatesVersion } from '$lib/stores/keyDates.js';
+  import { keyDatesVersion, actionsVersion, bumpKeyDatesVersion, bumpActionsVersion } from '$lib/stores/keyDates.js';
   import { debounce } from '$lib/utils/debounce.js';
 
   // Sourced from the project's own fixed date fields (already loaded with
@@ -36,27 +35,24 @@
   // Profile page only — whose actions "mine" means. With no userId (the project
   // overview) the Mine/All choice is not offered.
   export let userId = null;
-  export let userName = null;          // fallback match on the free-text owner when an action has no linked account
   export let mineLabel = 'My actions';
+  // Profile page: true when every project is in view, so "mine" also covers projects they only own actions on.
+  export let allMine = true;
+  // Adding by hand is hidden while actions move over to the workbook.
+  const ALLOW_ADD_ACTION = false;
 
   // Two tabs: outstanding meeting Actions (default) and Key Dates.
   let tab = 'actions';
 
-  // ── Mine / All actions (profile page only). Which *projects* are shown is the
-  // page-level selector's job — `projects` is already narrowed by it. Applied
-  // client-side to the loaded rows (MeetingActionsList `rowFilter`). ──
+  // ── Mine / All actions (profile page only). "All" is every action on the projects in view; "mine" is everything
+  // assigned to the person, narrowed to those projects only when some are deselected. ──
   let onlyMine = !!userId; // profile page starts on the person's own actions; the project overview has no userId, so no filter
   $: canFilterMine = !!userId;
 
-  $: actionRowFilter = canFilterMine && onlyMine ? (a) => isActionMine(a, userId, userName) : null;
-
-  $: actionsLoadKey = projectList.map(p => p.id).sort((a, b) => a - b).join(',') + ':' + $actionsVersion;
+  $: mine = canFilterMine && onlyMine;
+  $: actionsLoadKey = [projectList.map(p => p.id).sort((a, b) => a - b).join(','), $actionsVersion, mine ? userId : 'all', allMine].join(':');
   async function loadActions() {
-    const perProject = await Promise.all(projectList.map(async proj => {
-      const rows = await getMeetingActions(proj.id, 'pending');
-      return rows.map(r => ({ ...r, project_name: proj.project_name }));
-    }));
-    return perProject.flat();
+    return loadCombinedActions({ projects: projectList, mineUserId: mine ? userId : null, restrict: !allMine, status: 'pending' });
   }
 
   let showProgrammeModal = false;
@@ -259,14 +255,16 @@
     </div>
     {#if tab === 'actions'}
       <div class="kd-head-actions">
-        <button class="widget-icon-btn" on:click={() => (showAddAction = true)} title="Add an action manually" aria-label="Add action">
-          <i class="las la-plus"></i>
-        </button>
+        {#if ALLOW_ADD_ACTION}
+          <button class="widget-icon-btn" on:click={() => (showAddAction = true)} title="Add an action manually" aria-label="Add action">
+            <i class="las la-plus"></i>
+          </button>
+        {/if}
         <button class="widget-icon-btn" on:click={() => (showActionsModal = true)} title="Open all actions" aria-label="Open all actions">
           <i class="las la-expand-arrows-alt"></i>
         </button>
       </div>
-    {:else if !merged}
+    {:else if !merged && project}
       <button class="widget-icon-btn" on:click={openProgramme} title="Open the Programme" aria-label="Open the Programme">
         <i class="las la-expand-arrows-alt"></i>
       </button>
@@ -287,13 +285,13 @@
       <MeetingActionsList
         load={loadActions}
         loadKey={actionsLoadKey}
-        showProject={merged}
+        showProject={merged || mine}
         showMeeting
         groupByAction
         compact
         showNotes={false}
-        rowFilter={actionRowFilter}
-        emptyText={actionRowFilter ? 'No open actions assigned. Switch to All to see everyone’s.' : 'No open actions.'}
+        on:changed={bumpActionsVersion}
+        emptyText={mine ? 'No open actions assigned. Switch to All to see everyone’s.' : 'No open actions.'}
       />
     </div>
   {:else}
@@ -323,7 +321,7 @@
   <ActionsModal
     projects={projectList}
     {userId}
-    {userName}
+    {allMine}
     {mineLabel}
     mineOnly={onlyMine}
     onClose={() => (showActionsModal = false)}

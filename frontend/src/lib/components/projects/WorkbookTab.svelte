@@ -1,6 +1,7 @@
 <script>
   // Project Workbook (Beta): stage-gate questions (called subjects in a standard project) plus risks, actions, issues and decisions for one project,
   // with progress logs, a Linked with popup, the page's own meeting notes and Add advancement.
+  import { getUsers } from '$lib/api/userProfiles.js';
   import * as api from '$lib/api/workbook.js';
   import { computeRefs, computeFlags, isOpen } from '$lib/components/workbook/workbookUtils.js';
   import { terms, setWorkbookMode, loadWorkbookMode, saveWorkbookMode, WORKBOOK_MODES } from '$lib/components/workbook/workbookTerms.js';
@@ -74,6 +75,8 @@
   $: gateNo = gate[0]?.gate ?? 2;
   $: refs = computeRefs(items, gateNo);
   $: owners = [...new Set([...items, ...gate].flatMap(r => String(r.owner || '').split('/').map(s => s.trim())).filter(Boolean))].sort();
+  // Typing an owner also suggests TRP people by full name, so the action links to them on their profile.
+  $: ownerSuggestions = [...new Set([...userNames, ...owners])].sort();
   $: flags = computeFlags(gate, items, refs, $terms);
   $: logItem = items.find(i => i.id === logItemId) || null;
   $: counts = {
@@ -257,6 +260,9 @@
     tab = f.tab;
     flagsOpen = false;
   }
+
+  let userNames = [];
+  getUsers().then(u => (userNames = u.map(x => x.display_name).filter(Boolean))).catch(err => console.error('Failed to load users', err));
 </script>
 
 <svelte:window on:click={() => (moreOpen = false)} on:keydown={e => { if (e.key === 'Escape') moreOpen = false; }} />
@@ -329,7 +335,7 @@
 </div>
 
 <datalist id="wb-owners">
-  {#each owners as o (o)}<option value={o}></option>{/each}
+  {#each ownerSuggestions as o (o)}<option value={o}></option>{/each}
 </datalist>
 
 {#if linksModal}

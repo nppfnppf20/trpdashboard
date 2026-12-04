@@ -1,4 +1,5 @@
 import { pool } from '../db.js';
+import { PROJECT_TEAM_WORDS } from './workbookOwners.js';
 
 export async function getAllUserProfiles() {
   const result = await pool.query(`
@@ -33,16 +34,26 @@ export async function getProjectsForUser(userId) {
   return result.rows;
 }
 
-// Cross-project "my actions" — meeting actions assigned to this account.
+// Cross-project "my actions" — meeting actions assigned to this account, or, where an action has no linked account,
+// whose owner text is exactly this person's name, or means the project team ("All team") and they are on that project.
 export async function getMeetingActionsForUser(userId, status = null) {
-  const params = [userId];
+  const params = [userId, PROJECT_TEAM_WORDS];
   if (status) params.push(status);
   const result = await pool.query(
-    `SELECT a.*, t.title AS meeting_title, t.meeting_date, p.project_name
+    `SELECT a.*, t.title AS meeting_title, t.meeting_date, p.project_name,
+            COALESCE((SELECT json_agg(json_build_object('id', u.id, 'update_type', u.update_type, 'update_text', u.update_text, 'created_at', u.created_at) ORDER BY u.created_at)
+                      FROM planning_applications.meeting_action_updates u WHERE u.action_id = a.id), '[]'::json) AS updates
      FROM planning_applications.meeting_actions a
      LEFT JOIN planning_applications.meeting_transcripts t ON t.id = a.transcript_id
      LEFT JOIN public.projects p ON p.id = a.project_id
-     WHERE a.assigned_user_id = $1${status ? ' AND a.status = $2' : ''}
+     WHERE (a.assigned_user_id = $1
+            OR (a.assigned_user_id IS NULL
+                AND LOWER(TRIM(a.owner)) = (SELECT LOWER(TRIM(display_name)) FROM public.user_profiles WHERE id = $1))
+            OR (a.assigned_user_id IS NULL
+                AND LOWER(TRIM(a.owner)) = ANY($2::text[])
+                AND (SELECT up.id = p.project_director_user_id OR up.id = p.project_lead_user_id OR up.id = p.project_manager_user_id
+                          OR LOWER(TRIM(up.display_name)) IN (LOWER(TRIM(p.project_director)), LOWER(TRIM(p.project_lead)), LOWER(TRIM(p.project_manager)))
+                     FROM public.user_profiles up WHERE up.id = $1)))${status ? ' AND a.status = $3' : ''}
      ORDER BY
        CASE WHEN a.due_date IS NULL THEN 1 ELSE 0 END,
        a.due_date ASC,

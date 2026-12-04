@@ -3,6 +3,7 @@ import { createUpload } from '../middleware/upload.js';
 import { analysisLimiter } from '../middleware/rateLimiter.js';
 import {
   getWorkbook,
+  listActions,
   updateGateQuestion,
   createGateQuestion,
   deleteGateQuestion,
@@ -32,6 +33,9 @@ import {
 
 const router = express.Router();
 const upload = createUpload({ exts: ['pdf', 'docx', 'txt', 'md'] });
+
+// Workbook actions across projects, or everything one person owns (overview and profile pages)
+router.get('/actions', listActions);
 
 // Whole workbook for a project: gate questions, items (with their progress log)
 router.get('/projects/:projectId', getWorkbook);

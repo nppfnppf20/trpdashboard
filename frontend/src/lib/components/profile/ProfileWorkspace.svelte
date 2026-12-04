@@ -171,12 +171,15 @@
       </button>
     </div>
 
-    {#if visibleProjects.length === 0}
+    {#if allProjects.length === 0}
+      <!-- On no project's team, but they can still own actions. -->
+      <div class="pw-grid">
+        <KeyDatesWidget projects={[]} userId={profile.id} mineLabel={isOwnProfile ? 'My actions' : `${profile.display_name.split(' ')[0]}'s actions`} />
+      </div>
+    {:else if visibleProjects.length === 0}
       <div class="empty-state">
         <i class="las la-project-diagram"></i>
-        <p>{allProjects.length === 0
-          ? "This person isn't linked as lead, manager, or director on any project."
-          : scope === 'select' && sharedIds.length
+        <p>{scope === 'select' && sharedIds.length
             ? `No projects shared with ${sharedLabels.length === 1 ? sharedLabels[0] : 'all of those people'}.`
             : 'No projects match the current selection.'}</p>
       </div>
@@ -187,7 +190,7 @@
           project={visibleProjects[0]}
           projects={visibleProjects}
           userId={profile.id}
-          userName={profile.display_name}
+          allMine={scope === 'all'}
           mineLabel={isOwnProfile ? 'My actions' : `${profile.display_name.split(' ')[0]}'s actions`}
         />
         <MeetingNotesWidget project={visibleProjects[0]} projects={visibleProjects} />

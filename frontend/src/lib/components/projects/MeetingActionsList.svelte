@@ -5,6 +5,7 @@
   // reloads; `dispatch('changed')` tells the parent counts may be stale.
   import { createEventDispatcher } from 'svelte';
   import { addMeetingActionUpdate, updateMeetingAction, deleteMeetingAction } from '$lib/api/meetingNotes.js';
+  import { addWorkbookProgress, updateWorkbookItem } from '$lib/api/workbook.js';
   import OwnerInput from '$lib/components/shared/OwnerInput.svelte';
 
   export let load;
@@ -38,6 +39,7 @@
   let loading = true;
   let error = null;
   let lastKey = null;
+  let loadSeq = 0;   // only the newest load is shown, so a quick switch of filter cannot be overwritten by an older one
 
   $: if (loadKey !== lastKey) {
     lastKey = loadKey;
@@ -47,16 +49,21 @@
   export async function reload() {
     loading = actions.length === 0;
     error = null;
+    const seq = ++loadSeq;
     try {
-      actions = (await load()) || [];
+      const rows = (await load()) || [];
+      if (seq === loadSeq) actions = rows;
     } catch (err) {
-      error = err.message;
+      if (seq === loadSeq) error = err.message;
     } finally {
-      loading = false;
+      if (seq === loadSeq) loading = false;
     }
   }
 
+  const isWorkbook = a => a.source === 'workbook';
+
   function groupKey(a) {
+    if (isWorkbook(a)) return a.id;   // one workbook action is already one row, however many owners it has
     return [a.transcript_id, (a.action_text || '').trim().toLowerCase(), (a.due_date || '').slice(0, 10), (a.notes || '').trim()].join('|');
   }
 
@@ -169,7 +176,10 @@
     busyId = a.id;
     error = null;
     try {
-      if (isGroup(a)) {
+      if (isWorkbook(a)) {
+        const wording = a.has_subject ? { subject: fields.action_text, text: fields.notes } : { text: fields.action_text };
+        await updateWorkbookItem(a.workbook_item_id, { ...wording, owner: fields.owner, target: fields.due_date || null });
+      } else if (isGroup(a)) {
         // Shared fields change for everyone; each person keeps their own owner and account link.
         for (const m of a.members) {
           await updateMeetingAction(m.id, {
@@ -202,8 +212,13 @@
     busyId = a.id;
     error = null;
     try {
-      for (const m of a.members.filter(m => m.status !== 'complete')) {
-        await addMeetingActionUpdate(m.id, { update_type, update_text });
+      if (isWorkbook(a)) {
+        if (update_text) await addWorkbookProgress(a.workbook_item_id, { text: update_text });
+        if (update_type === 'completed') await updateWorkbookItem(a.workbook_item_id, { status: 'completed' });
+      } else {
+        for (const m of a.members.filter(m => m.status !== 'complete')) {
+          await addMeetingActionUpdate(m.id, { update_type, update_text });
+        }
       }
       editingId = null;
       resolvingId = null;
@@ -248,7 +263,9 @@
                 {/if}
                 <input class="form-input" type="date" bind:value={fields.due_date} />
               </div>
-              <input class="form-input" type="text" placeholder="Notes (optional)" bind:value={fields.notes} />
+              {#if !isWorkbook(a) || a.has_subject}
+                <input class="form-input" type="text" placeholder={isWorkbook(a) ? 'Full wording' : 'Notes (optional)'} bind:value={fields.notes} />
+              {/if}
               {#if !fieldsGroup && !fields.owner.trim()}<p class="mal-warn">An owner is required.</p>{/if}
               <div class="mal-edit">
                 <button class="btn btn-primary btn-sm" disabled={fieldsInvalid || busyId === a.id} on:click={() => saveFields(a)}>Save</button>
@@ -261,6 +278,7 @@
             <span class="mal-text">{a.action_text}</span>
           </div>
           <div class="mal-meta">
+            {#if isWorkbook(a)}<span class="badge badge-neutral">Workbook</span>{/if}
             {#if showProject && a.project_name}<span class="mal-project" title={a.project_name}>{a.project_name}</span>{/if}
             {#if ownerColumn}
               <!-- owners are shown in their own column -->
@@ -340,9 +358,12 @@
               <button class="btn btn-icon btn-ghost" title="Edit action" aria-label="Edit action" disabled={busyId === a.id} on:click={() => startFieldsEdit(a)}>
                 <i class="las la-pen"></i>
               </button>
-              <button class="btn btn-icon btn-ghost" title="Delete action" aria-label="Delete action" disabled={busyId === a.id} on:click={() => removeAction(a)}>
-                <i class="las la-trash"></i>
-              </button>
+              <!-- Workbook actions are deleted in the workbook itself -->
+              {#if !isWorkbook(a)}
+                <button class="btn btn-icon btn-ghost" title="Delete action" aria-label="Delete action" disabled={busyId === a.id} on:click={() => removeAction(a)}>
+                  <i class="las la-trash"></i>
+                </button>
+              {/if}
             </div>
           </div>
         {/if}

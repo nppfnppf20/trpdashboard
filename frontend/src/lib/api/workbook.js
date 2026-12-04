@@ -54,6 +54,16 @@ export async function deleteWorkbookProgress(id) {
   return json(await authFetch(`/api/workbook/progress/${id}`, { method: 'DELETE' }), 'Failed to delete progress');
 }
 
+// Open and completed workbook actions, shaped like meeting actions. Give projectIds, or userId for every action that
+// person owns on any project. status: 'pending' | 'complete' | null for both.
+export async function getWorkbookActions({ projectIds, userId, status } = {}) {
+  const qs = new URLSearchParams();
+  if (userId) qs.set('user_id', userId);
+  else qs.set('project_ids', (projectIds || []).join(','));
+  if (status) qs.set('status', status);
+  return json(await authFetch(`/api/workbook/actions?${qs}`), 'Failed to load workbook actions');
+}
+
 // Notes kept on the workbook page (separate from the main Meeting Notes feature)
 export async function listWorkbookNotes(projectId) {
   return json(await authFetch(`/api/workbook/projects/${projectId}/notes`), 'Failed to load notes');

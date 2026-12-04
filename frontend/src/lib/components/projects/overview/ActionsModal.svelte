@@ -3,10 +3,9 @@
   // opened from the Overview widget's Actions tab. Sits on top of the page so
   // closing it returns to where you were without a reload.
   import MeetingActionsList from '$lib/components/projects/MeetingActionsList.svelte';
-  import { getMeetingActions } from '$lib/api/meetingNotes.js';
+  import { loadCombinedActions } from '$lib/api/combinedActions.js';
   import AddMeetingActionModal from './AddMeetingActionModal.svelte';
   import { bumpActionsVersion, actionsVersion } from '$lib/stores/keyDates.js';
-  import { isActionMine } from '$lib/utils/actionOwnership.js';
 
   export let projects = [];
   export let onClose = () => {};
@@ -14,28 +13,26 @@
   // starting on whatever the widget behind it was set to (`mineOnly`) but changed
   // here independently.
   export let userId = null;
-  export let userName = null;
   export let mineLabel = 'My actions';
   export let mineOnly = false;
+  export let allMine = true;
+  // Adding by hand is hidden while actions move over to the workbook.
+  const ALLOW_ADD_ACTION = false;
 
   let showAdd = false;
   let onlyMine = mineOnly && !!userId;
   $: canFilterMine = !!userId;
-  $: rowFilter = canFilterMine && onlyMine ? (a) => isActionMine(a, userId, userName) : null;
+  $: mine = canFilterMine && onlyMine;
 
   $: merged = projects.length > 1;
   // actionsVersion in the key so the list reloads after an action is added.
-  $: loadKey = projects.map(p => p.id).sort((a, b) => a - b).join(',') + ':' + $actionsVersion;
+  $: loadKey = [projects.map(p => p.id).sort((a, b) => a - b).join(','), $actionsVersion, mine ? userId : 'all', allMine].join(':');
 
   let statusFilter = 'open';
   let search = '';
 
   async function load() {
-    const perProject = await Promise.all(projects.map(async proj => {
-      const rows = await getMeetingActions(proj.id);
-      return rows.map(r => ({ ...r, project_name: proj.project_name }));
-    }));
-    return perProject.flat();
+    return loadCombinedActions({ projects, mineUserId: mine ? userId : null, restrict: !allMine });
   }
 </script>
 
@@ -45,9 +42,11 @@
     <div class="am-header">
       <h2 class="am-title"><i class="las la-tasks"></i> Actions</h2>
       <div class="am-header-actions">
-        <button class="btn btn-primary btn-sm" on:click={() => (showAdd = true)}>
-          <i class="las la-plus"></i> Add action
-        </button>
+        {#if ALLOW_ADD_ACTION}
+          <button class="btn btn-primary btn-sm" on:click={() => (showAdd = true)}>
+            <i class="las la-plus"></i> Add action
+          </button>
+        {/if}
         <button class="btn btn-icon btn-ghost" on:click={onClose} title="Close" aria-label="Close">
           <i class="las la-times"></i>
         </button>
@@ -80,11 +79,10 @@
         {loadKey}
         {statusFilter}
         {search}
-        {rowFilter}
         showMeeting
         groupByAction
         showNotes={false}
-        showProject={merged}
+        showProject={merged || mine}
         emptyText={statusFilter === 'resolved' ? 'No resolved actions.' : statusFilter === 'open' ? 'No outstanding actions.' : 'No actions.'}
         on:changed={bumpActionsVersion}
       />
