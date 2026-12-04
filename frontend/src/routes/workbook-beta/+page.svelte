@@ -3,6 +3,7 @@
   // the projects (otherwise they are suggested for you to confirm). It is split by project, every project's suggestions are drafted at once, and you review them in turn. The split
   // can be checked and corrected on the way. Nothing is saved until a project is applied.
   import { onMount, tick } from 'svelte';
+  import { goto } from '$app/navigation';
   import '$lib/styles/workbook-advancement.css';
   import { getProjects } from '$lib/api/projects.js';
   import { splitWorkbookTranscript, findWorkbookProjects } from '$lib/api/workbook.js';
@@ -10,11 +11,14 @@
   import WorkbookNoteInput from '$lib/components/workbook/WorkbookNoteInput.svelte';
   import WorkbookSplitReview from '$lib/components/workbook/WorkbookSplitReview.svelte';
   import WorkbookProjectStep from '$lib/components/workbook/WorkbookProjectStep.svelte';
+  import WorkbookViewer from '$lib/components/workbook/WorkbookViewer.svelte';
   import GroupActionExport from '$lib/components/workbook/GroupActionExport.svelte';
   import { setWorkbookMode, loadWorkbookMode } from '$lib/components/workbook/workbookTerms.js';
-  import { today } from '$lib/components/workbook/workbookUtils.js';
+  import { today, SOURCES } from '$lib/components/workbook/workbookUtils.js';
 
   let allProjects = [];
+  // 'workbooks' (view several side by side, the default) | 'update' (from a meeting)
+  let section = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('view') === 'update' ? 'update' : 'workbooks';
   let chosenLabels = [];
   let agenda = '';
   let noteText = '';
@@ -40,7 +44,7 @@
 
   $: doubtful = blocks ? blocks.filter(b => !b.sure && !b.ignored).length : 0;
   // The wording ("gate" or "subject") follows whichever project is on screen.
-  $: if (view === 'review' && steps[current]) setWorkbookMode(loadWorkbookMode(steps[current].id));
+  $: if (section === 'update' && view === 'review' && steps[current]) setWorkbookMode(loadWorkbookMode(steps[current].id));
 
   const textFor = id => blocks.filter(b => !b.ignored && b.projects.includes(id)).map(b => b.units.join('\n')).join('\n\n');
   const STATE_WORDS = { drafting: 'Drafting…', ready: 'Ready to review', applied: 'Updated', nothing: 'Nothing said', failed: 'Failed' };
@@ -53,6 +57,14 @@
   onMount(async () => {
     try { allProjects = await getProjects(); } catch (err) { error = err.message; }
   });
+
+  function showSection(next) {
+    section = next;
+    // The address keeps the people and projects being viewed, so they are still there on coming back
+    const q = new URLSearchParams(window.location.search);
+    q.set('view', next);
+    goto(`?${q}`, { replaceState: true, noScroll: true, keepFocus: true });
+  }
 
   let finding = false;
   let found = [];          // suggested projects: [{ id, heard_as, sure, label, name }]
@@ -137,33 +149,58 @@
 
 <svelte:head><title>Workbook (Beta)</title></svelte:head>
 
-<div class="wm-page">
+<div class="wm-page" class:wide={section === 'workbooks'}>
   <header>
     <div>
       <h1>Workbook <span class="wm-beta">Beta</span></h1>
-      <p>For a meeting that covered several projects. Each project's workbook is only changed when you apply it.</p>
+      <p>{section === 'update' ? "For a meeting that covered several projects. Each project's workbook is only changed when you apply it." : 'Several workbooks side by side. Changes you make here are saved to the project.'}</p>
     </div>
-    {#if view !== 'input'}<button class="btn btn-secondary btn-sm" on:click={startAgain}>Start another meeting</button>{/if}
+    {#if section === 'update' && view !== 'input'}<button class="btn btn-secondary btn-sm" on:click={startAgain}>Start another meeting</button>{/if}
   </header>
+
+  <nav class="wm-sections" aria-label="Workbook tools">
+    <button type="button" class:active={section === 'workbooks'} aria-pressed={section === 'workbooks'} on:click={() => showSection('workbooks')}>View workbooks</button>
+    <button type="button" class:active={section === 'update'} aria-pressed={section === 'update'} on:click={() => showSection('update')}>Update from a meeting</button>
+  </nav>
+
+  {#if section === 'workbooks'}
+    <WorkbookViewer projects={allProjects} />
+  {/if}
+
+  <!-- Hidden rather than removed, so a review in progress is not lost while looking at the workbooks -->
+  <div class="wm-update" style:display={section === 'update' ? 'flex' : 'none'}>
 
   {#if view === 'input'}
     <section class="wm-card">
+      <label class="wm-field wm-date">
+        <span class="form-label">Date</span>
+        <input class="form-input" type="date" bind:value={date}>
+      </label>
+      <WorkbookNoteInput projectId={null} bind:noteText bind:mode bind:date bind:source showSaved={false} showKeep={false} showDetails={false}
+        placeholder="Paste the meeting transcript or notes." onError={m => (error = m)} />
       <div class="wm-field">
         <span class="form-label">Projects covered (optional)</span>
         <MultiSelectDropdown {options} bind:selected={chosenLabels} placeholder="Leave empty to have them found in the transcript" />
         {#if chosen.length}<div class="wm-chips">{#each chosen as p (p.id)}<span>{p.name}</span>{/each}</div>{/if}
       </div>
-      <label class="wm-field">
-        <span class="form-label">Agenda</span>
-        <textarea class="form-input" rows="3" bind:value={agenda} placeholder="Optional. List the projects in the order they were discussed, with any short names the team uses for them."></textarea>
-      </label>
-      <label class="wm-field">
-        <span class="form-label">Title for the saved notes</span>
-        <input class="form-input" bind:value={title} placeholder="Optional, e.g. Weekly team call">
-      </label>
-      <WorkbookNoteInput projectId={null} bind:noteText bind:mode bind:date bind:source showSaved={false} showKeep={false}
-        placeholder="Paste the meeting transcript or notes." onError={m => (error = m)} />
-      <label class="wm-check"><input type="checkbox" checked={alwaysCheck} on:change={e => setAlwaysCheck(e.currentTarget.checked)}> Show me the split before the review</label>
+      <details class="wm-more">
+        <summary>More options</summary>
+        <div class="wm-more-body">
+          <label class="wm-field">
+            <span class="form-label">Agenda</span>
+            <textarea class="form-input" rows="3" bind:value={agenda} placeholder="Optional. List the projects in the order they were discussed, with any short names the team uses for them."></textarea>
+          </label>
+          <label class="wm-field">
+            <span class="form-label">Title for the saved notes</span>
+            <input class="form-input" bind:value={title} placeholder="Optional, e.g. Weekly team call">
+          </label>
+          <label class="wm-field">
+            <span class="form-label">Source</span>
+            <select class="form-input" bind:value={source}>{#each SOURCES as src (src)}<option value={src}>{src}</option>{/each}</select>
+          </label>
+          <label class="wm-check"><input type="checkbox" checked={alwaysCheck} on:change={e => setAlwaysCheck(e.currentTarget.checked)}> Show me the split before the review</label>
+        </div>
+      </details>
       {#if error}<div class="wa-error">{error}</div>{/if}
       {#if finding}<div class="wa-note">Finding which projects were discussed…</div>{/if}
       {#if splitting}<div class="wa-note">Splitting the transcript between {chosen.length} project{chosen.length === 1 ? '' : 's'}…</div>{/if}
@@ -243,16 +280,25 @@
       <GroupActionExport projects={steps.map(s => ({ id: s.id, name: s.name }))} fileName={title.trim() || 'Meeting projects'} />
     </section>
   {/if}
+  </div>
 </div>
 
 <style>
   .wm-page { background: var(--color-slate-50); padding: var(--space-5) var(--space-6); display: flex; flex-direction: column; gap: var(--space-5); max-width: 72rem; }
+  .wm-page.wide { max-width: none; }
+  .wm-update { flex-direction: column; gap: var(--space-5); }
+  .wm-sections { display: flex; gap: var(--space-1); border-bottom: 1px solid var(--color-slate-200); }
+  .wm-sections button { font: inherit; font-size: 0.85rem; font-weight: 600; color: var(--color-slate-500); background: none; border: none; border-bottom: 2px solid transparent; padding: 0.5rem 0.75rem; cursor: pointer; }
+  .wm-sections button.active { color: var(--color-primary-600); border-bottom-color: var(--color-primary-600); }
   header { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-4); }
   header h1 { margin: 0 0 var(--space-1); font-size: 1.2rem; font-weight: 700; color: var(--color-slate-900); display: flex; align-items: center; gap: var(--space-2); }
   header p { margin: 0; font-size: 0.8125rem; color: var(--color-slate-500); }
   .wm-beta { font-size: 0.6875rem; font-weight: 600; color: var(--color-primary-700); background: var(--color-primary-100); border-radius: var(--radius-pill); padding: 0.1rem 0.5rem; }
   .wm-card { background: var(--color-white); border: 1px solid var(--color-slate-200); border-radius: var(--radius-lg); padding: var(--space-5); display: flex; flex-direction: column; gap: var(--space-4); }
   .wm-field { display: flex; flex-direction: column; }
+  .wm-date { max-width: 12rem; }
+  .wm-more summary { cursor: pointer; font-size: 0.8125rem; font-weight: 600; color: var(--color-slate-600); }
+  .wm-more-body { display: flex; flex-direction: column; gap: var(--space-4); padding-top: var(--space-3); }
   .wm-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
   .wm-chips span { font-size: 0.75rem; background: var(--color-slate-100); border: 1px solid var(--color-slate-200); border-radius: var(--radius-pill); padding: 0.1rem 0.6rem; color: var(--color-slate-700); }
   .wm-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }

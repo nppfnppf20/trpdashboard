@@ -16,6 +16,7 @@
   export let noteTitle = '';
   export let showSaved = true;       // the saved notes dropdown and list (they belong to one project)
   export let showKeep = true;        // the "keep a copy of these notes" line
+  export let showDetails = true;     // the date / source / saved note row; off when the page places those itself
   export let placeholder = 'Paste meeting notes, an email or a transcript. Claude suggests updates to existing rows and any new actions, risks, issues or decisions. Nothing is saved until you apply it.';
   export let onChanged = () => {};   // different text was loaded, so earlier suggestions no longer apply
   /** @type {(message: string | null) => void} */
@@ -101,6 +102,7 @@
   }
 </script>
 
+{#if showDetails}
 <div class="wa-three">
   <label class="wa-field"><span class="form-label">Date</span><input class="form-input" type="date" bind:value={date}></label>
   <label class="wa-field"><span class="form-label">Source</span>
@@ -115,6 +117,7 @@
   </label>
   {/if}
 </div>
+{/if}
 
 <div class="wa-tabs">
   <button type="button" class="wa-tab" class:active={mode === 'paste'} on:click={() => (mode = 'paste')}>Paste text</button>

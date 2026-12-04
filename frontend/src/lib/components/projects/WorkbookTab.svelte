@@ -18,6 +18,7 @@
   import WorkbookExportModal from '$lib/components/workbook/WorkbookExportModal.svelte';
 
   export let project;
+  export let startTab = null;   // open on this table rather than the usual one for the project type
 
   $: projectId = project?.id;
 
@@ -54,7 +55,7 @@
     lastProjectId = projectId;
     mode = loadWorkbookMode(projectId);
     setWorkbookMode(mode);
-    tab = mode === 'standard' ? 'action' : 'gate';   // a standard project opens on Actions; a PM project opens on the stage gate
+    tab = startTab || (mode === 'standard' ? 'action' : 'gate');   // a standard project opens on Actions; a PM project opens on the stage gate
     load();
   }
 

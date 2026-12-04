@@ -3,47 +3,16 @@
   // one person picked there is a card per person; with two or more, only the projects all of them are on.
   import { openProjectModal } from '$lib/stores/projectViewModal.js';
   import { selectProject } from '$lib/stores/projectSelection.js';
+  import { buildProjectPeople } from '$lib/utils/projectPeople.js';
   import GroupActionExport from '$lib/components/workbook/GroupActionExport.svelte';
 
   export let projects = [];
 
-  const ROLES = [
-    ['Director', 'project_director', 'project_director_user_id'],
-    ['Lead', 'project_lead', 'project_lead_user_id'],
-    ['Manager', 'project_manager', 'project_manager_user_id'],
-  ];
-  // Dummy-data projects left out of this view only, so their made-up people do not appear. Matched on the project name.
-  const HIDDEN_PROJECTS = ['kirkby moor solar farm'];
-
-  const TONES = ['info', 'success', 'purple', 'orange', 'indigo', 'warning'];
-
   let picked = [];   // person keys, in the order they were clicked
 
   const openOverview = id => { selectProject(id); openProjectModal(id, 'details'); };
-  const nameKey = name => String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
 
-  // People are matched by name, so a project saved with the account link and one with only the typed name still count
-  // as the same person.
-  function build(list) {
-    const people = new Map();   // key -> { key, name }
-    const rows = list.map(project => {
-      const team = new Map();   // key -> [roles]
-      for (const [role, field] of ROLES) {
-        const name = String(project[field] || '').trim();
-        if (!name) continue;
-        const key = nameKey(name);
-        if (!people.has(key)) people.set(key, { key, name });
-        team.set(key, [...(team.get(key) || []), role]);
-      }
-      return { project, team };
-    });
-    const sorted = [...people.values()].sort((a, b) => a.name.localeCompare(b.name))
-      .map((p, i) => ({ ...p, tone: TONES[i % TONES.length], initials: p.name.split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase() }));
-    rows.sort((a, b) => String(a.project.project_name).localeCompare(String(b.project.project_name)));
-    return { people: sorted, rows };
-  }
-
-  $: ({ people, rows } = build(projects.filter(p => !HIDDEN_PROJECTS.includes(nameKey(p.project_name)))));
+  $: ({ people, rows } = buildProjectPeople(projects));
   $: byKey = new Map(people.map(p => [p.key, p]));
   // Someone filtered out by the search box is no longer counted as picked.
   $: chosen = picked.filter(k => byKey.has(k));
