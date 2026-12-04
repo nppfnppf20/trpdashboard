@@ -89,17 +89,18 @@ const blobToDataUrl = blob => new Promise((resolve, reject) => {
 
 // ── PDF ──────────────────────────────────────────────────────────────────────
 
-async function actionSummaryPdf(project, items) {
-  const { open, done } = buildActionSummaryRows(items);
+// sections: [{ project, items }]. One project gives the normal summary; several give one file with a section each.
+async function actionSummaryPdf(sections, fileName) {
   const logo = await blobToDataUrl(await loadLetterhead());
-  const projectName = projectNameFor(project);
-
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
   const margin = 12;
   const totalPagesExp = '{total_pages_count_string}';
 
+  const drawSection = ({ project, items }) => {
+  const { open, done } = buildActionSummaryRows(items);
+  const projectName = projectNameFor(project);
   const body = [];
   const addRow = r => body.push([r.subject, r.raised, r.action, r.target, r.resp, r.update, { content: statusStyle(r.status).label, raw: r.status }]);
   open.forEach(addRow);
@@ -164,6 +165,7 @@ async function actionSummaryPdf(project, items) {
       doc.text(st.label, x + w / 2, y + 3.5, { align: 'center' });
     },
     didDrawPage: data => {
+      const page = doc.internal.getCurrentPageInfo().pageNumber;
       if (data.pageNumber === 1) drawFirstPageHeader();
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7.5);
@@ -172,12 +174,18 @@ async function actionSummaryPdf(project, items) {
       doc.setLineWidth(0.3);
       doc.line(margin, pageHeight - 10, pageWidth - margin, pageHeight - 10);
       doc.text(ADDRESS, margin, pageHeight - 5.5);
-      doc.text(`${REG_NO}    Page ${data.pageNumber} of ${totalPagesExp}`, pageWidth - margin, pageHeight - 5.5, { align: 'right' });
+      doc.text(`${REG_NO}    Page ${page} of ${totalPagesExp}`, pageWidth - margin, pageHeight - 5.5, { align: 'right' });
     },
+  });
+  };
+
+  sections.forEach((section, i) => {
+    if (i) doc.addPage();
+    drawSection(section);
   });
 
   if (typeof doc.putTotalPages === 'function') doc.putTotalPages(totalPagesExp);
-  doc.save(`${buildExportFilename(project, 'Internal Action Summary')}.pdf`);
+  doc.save(`${fileName}.pdf`);
 }
 
 // ── Word ─────────────────────────────────────────────────────────────────────
@@ -201,9 +209,11 @@ function cell(text, i, { fill, color, bold, span, size } = {}) {
   });
 }
 
-async function actionSummaryDocx(project, items) {
-  const { open, done } = buildActionSummaryRows(items);
+async function actionSummaryDocx(sections, fileName, title) {
   const logoBytes = new Uint8Array(await (await loadLetterhead()).arrayBuffer());
+
+  const sectionChildren = ({ project, items }, i) => {
+  const { open, done } = buildActionSummaryRows(items);
   const projectName = projectNameFor(project);
 
   const headRow = new TableRow({
@@ -235,6 +245,20 @@ async function actionSummaryDocx(project, items) {
   }
   if (!open.length && !done.length) rows.push(new TableRow({ children: [cell('No actions on this workbook yet.', 0, { span: 7 })] }));
 
+  return [
+    new Paragraph({
+      pageBreakBefore: i > 0,
+      spacing: { before: 200, after: 60 },
+      children: [run(`${projectName} actions`, { bold: true, size: 36, color: NAVY.hex })],
+    }),
+    new Paragraph({
+      spacing: { after: 200 },
+      children: [run(`Exported ${fmtToday()}`, { color: GREY.hex })],
+    }),
+    new Table({ width: { size: CONTENT_WIDTH, type: WidthType.DXA }, columnWidths: COL_WIDTHS, rows }),
+  ];
+  };
+
   const letterhead = new Paragraph({
     tabStops: [{ type: TabStopType.RIGHT, position: CONTENT_WIDTH }],
     border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: NAVY.hex, space: 4 } },
@@ -261,7 +285,7 @@ async function actionSummaryDocx(project, items) {
 
   const doc = new Document({
     creator: 'Third Revolution Projects',
-    title: `${projectName} internal action summary`,
+    title,
     styles: { default: { document: { run: { font: FONT, size: 18 } } } },
     sections: [{
       properties: {
@@ -272,21 +296,11 @@ async function actionSummaryDocx(project, items) {
       },
       headers: { default: new Header({ children: [letterhead] }) },
       footers: { default: footer },
-      children: [
-        new Paragraph({
-          spacing: { before: 200, after: 60 },
-          children: [run(`${projectName} actions`, { bold: true, size: 36, color: NAVY.hex })],
-        }),
-        new Paragraph({
-          spacing: { after: 200 },
-          children: [run(`Exported ${fmtToday()}`, { color: GREY.hex })],
-        }),
-        new Table({ width: { size: CONTENT_WIDTH, type: WidthType.DXA }, columnWidths: COL_WIDTHS, rows }),
-      ],
+      children: sections.flatMap(sectionChildren),
     }],
   });
 
-  saveAs(await Packer.toBlob(doc), `${buildExportFilename(project, 'Internal Action Summary')}.docx`);
+  saveAs(await Packer.toBlob(doc), `${fileName}.docx`);
 }
 
 // ── Entry point ──────────────────────────────────────────────────────────────
@@ -294,13 +308,20 @@ async function actionSummaryDocx(project, items) {
 // Each builder takes { project, gate, items, refs }.
 const EXPORT_BUILDERS = {
   action_summary: {
-    pdf: a => actionSummaryPdf(a.project, a.items),
-    docx: a => actionSummaryDocx(a.project, a.items),
+    pdf: a => actionSummaryPdf([a], buildExportFilename(a.project, 'Internal Action Summary')),
+    docx: a => actionSummaryDocx([a], buildExportFilename(a.project, 'Internal Action Summary'), `${projectNameFor(a.project)} internal action summary`),
   },
   all_tables: {
     xlsx: async a => (await import('./workbookExcelExport.js')).exportWorkbookExcel(a),
   },
 };
+
+/** The internal action summary for several projects in one file ('docx' or 'pdf'). name goes in the file name. */
+export async function exportGroupActionSummary({ format, sections, name }) {
+  const fileName = buildExportFilename(name, 'Internal Action Summary');
+  if (format === 'pdf') await actionSummaryPdf(sections, fileName);
+  else await actionSummaryDocx(sections, fileName, `${name} internal action summary`);
+}
 
 /** Build one export option in one format ('docx', 'pdf' or 'xlsx') and save it. Throws a readable Error when it can't. */
 export async function runWorkbookExport({ option, format, project, gate, items, refs }) {

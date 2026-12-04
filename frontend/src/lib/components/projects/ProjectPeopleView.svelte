@@ -3,6 +3,7 @@
   // one person picked there is a card per person; with two or more, only the projects all of them are on.
   import { openProjectModal } from '$lib/stores/projectViewModal.js';
   import { selectProject } from '$lib/stores/projectSelection.js';
+  import GroupActionExport from '$lib/components/workbook/GroupActionExport.svelte';
 
   export let projects = [];
 
@@ -52,6 +53,7 @@
   $: unassigned = rows.filter(r => !r.team.size).length;
 
   const toggle = key => (picked = picked.includes(key) ? picked.filter(k => k !== key) : [...picked, key]);
+  const forExport = list => list.map(r => ({ id: r.project.id, name: r.project.project_name }));
   const roleText = (row, key) => row.team.get(key).join(', ');
   // The picked people first, then the rest of the project's team.
   const teamOf = row => [...row.team.keys()].sort((a, b) => chosen.includes(b) - chosen.includes(a));
@@ -84,6 +86,9 @@
       {:else}
         <p class="pv-empty">No project has all of them on it. Remove a name to widen it.</p>
       {/each}
+      {#if shared.length}
+        <div class="pv-export"><GroupActionExport projects={forExport(shared)} fileName={chosen.map(k => byKey.get(k).name).join(' and ')} /></div>
+      {/if}
     </section>
   {:else}
     <div class="pv-grid" class:single={chosen.length === 1}>
@@ -107,6 +112,9 @@
               {/if}
             </div>
           {/each}
+          {#if mine.length}
+            <div class="pv-export"><GroupActionExport projects={forExport(mine)} fileName={person.name} /></div>
+          {/if}
         </section>
       {/each}
     </div>
@@ -148,6 +156,7 @@
   .pv-team { display: flex; flex-wrap: wrap; gap: var(--space-3); }
   .pv-member { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.75rem; color: var(--color-slate-700); }
   .pv-member.other { color: var(--color-slate-500); }
+  .pv-export { border-top: 1px solid var(--color-slate-200); padding-top: var(--space-2); }
   .pv-empty { margin: 0; font-size: 0.8125rem; color: var(--color-slate-500); }
   @media (max-width: 48rem) { .pv-row { grid-template-columns: 1fr; gap: var(--space-1); } }
 </style>

@@ -10,6 +10,7 @@
   import WorkbookNoteInput from '$lib/components/workbook/WorkbookNoteInput.svelte';
   import WorkbookSplitReview from '$lib/components/workbook/WorkbookSplitReview.svelte';
   import WorkbookProjectStep from '$lib/components/workbook/WorkbookProjectStep.svelte';
+  import GroupActionExport from '$lib/components/workbook/GroupActionExport.svelte';
   import { setWorkbookMode, loadWorkbookMode } from '$lib/components/workbook/workbookTerms.js';
   import { today } from '$lib/components/workbook/workbookUtils.js';
 
@@ -239,6 +240,7 @@
           <li><strong>{s.name}</strong>: {status[s.id]?.state === 'applied' ? `updated, ${status[s.id].count} change${status[s.id].count === 1 ? '' : 's'}` : status[s.id]?.state === 'nothing' ? 'nothing said about it' : 'not applied'}</li>
         {/each}
       </ul>
+      <GroupActionExport projects={steps.map(s => ({ id: s.id, name: s.name }))} fileName={title.trim() || 'Meeting projects'} />
     </section>
   {/if}
 </div>
