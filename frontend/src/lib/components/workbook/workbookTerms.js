@@ -44,27 +44,27 @@ const STANDARD = {
 
 const BY_MODE = { pm: PM, standard: STANDARD };
 
-export const terms = writable(PM);
+export const terms = writable(STANDARD);
 
 /** The wording for a mode, without changing what is on screen. */
-export const termsFor = mode => BY_MODE[mode] || PM;
+export const termsFor = mode => BY_MODE[mode] || STANDARD;
 
 export const isChoosable = mode => BY_MODE[mode] != null;
 
-/** Switch the wording. An unknown or not-yet-available mode falls back to the PM wording. */
+/** Switch the wording. An unknown or not-yet-available mode falls back to the standard wording. */
 export function setWorkbookMode(mode) {
-  terms.set(BY_MODE[mode] || PM);
+  terms.set(BY_MODE[mode] || STANDARD);
 }
 
 const KEY = id => `trp.workbook.mode.${id}`;
 
-/** The mode last chosen for this project in this browser, or 'pm'. */
+/** The mode last chosen for this project in this browser, or 'standard'. */
 export function loadWorkbookMode(projectId) {
   try {
     const m = localStorage.getItem(KEY(projectId));
-    return isChoosable(m) ? String(m) : 'pm';
+    return isChoosable(m) ? String(m) : 'standard';
   } catch {
-    return 'pm';
+    return 'standard';
   }
 }
 

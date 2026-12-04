@@ -103,8 +103,21 @@
 
   let switcherOpen = false;
 
+  // Typing narrows the list by project name or code; Enter opens the first match.
+  let switcherSearch = '';
+  $: switcherQuery = switcherSearch.trim().toLowerCase();
+  $: switcherProjects = $projects.filter(p => !switcherQuery ||
+    [p.project_name, p.project_id].some(v => String(v || '').toLowerCase().includes(switcherQuery)));
+  const focusOnOpen = node => node.focus();
+
   function toggleSwitcher() {
     switcherOpen = !switcherOpen;
+    switcherSearch = '';
+  }
+
+  function searchKeys(e) {
+    if (e.key === 'Enter' && switcherProjects.length) pickProject(switcherProjects[0].id);
+    if (e.key === 'Escape') switcherOpen = false;
   }
 
   function pickProject(id) {
@@ -187,13 +200,15 @@
       </button>
       {#if switcherOpen}
         <div class="switcher-dropdown" role="menu">
+          <input class="form-input switcher-search" type="text" placeholder="Type a project name or code" aria-label="Find a project"
+            autocomplete="off" bind:value={switcherSearch} on:keydown={searchKeys} use:focusOnOpen>
           {#if $hasSelectedProject}
             <button class="switcher-dropdown-item clear" on:click={() => { clearProjectSelection(); switcherOpen = false; }}>
               <i class="las la-times"></i> Clear selection
             </button>
             <div class="switcher-dropdown-divider"></div>
           {/if}
-          {#each $projects as project (project.id)}
+          {#each switcherProjects as project (project.id)}
             <button
               class="switcher-dropdown-item {project.id === $selectedProjectId ? 'active' : ''}"
               on:click={() => pickProject(project.id)}
@@ -202,6 +217,8 @@
               <span class="switcher-dropdown-name">{project.project_name}</span>
               <span class="switcher-dropdown-ref">{project.project_id}</span>
             </button>
+          {:else}
+            <div class="switcher-none">No matching project</div>
           {/each}
         </div>
       {/if}
@@ -596,6 +613,9 @@
     max-height: 320px;
     overflow-y: auto;
   }
+
+  .switcher-search { position: sticky; top: 0; z-index: 1; width: 100%; background: var(--color-white); margin-bottom: var(--space-1); font-size: 0.8125rem; }
+  .switcher-none { padding: var(--space-2); font-size: 0.8125rem; color: var(--color-slate-500); }
 
   .switcher-dropdown-item {
     display: flex;

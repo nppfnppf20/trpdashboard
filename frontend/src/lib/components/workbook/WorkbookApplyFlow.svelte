@@ -5,6 +5,7 @@
   import '$lib/styles/workbook-advancement.css';
   import { applyWorkbookAdvancement } from '$lib/api/workbook.js';
   import { missingPriorities, applyPlan } from './workbookProposals.js';
+  import { bumpKeyDatesVersion } from '$lib/stores/keyDates.js';
   import { summaryStyle, setSummaryStyle } from './workbookSummaryStyle.js';
 
   export let projectId;
@@ -46,6 +47,7 @@
       // A summary lives on the saved note, so the note is kept whenever one is wanted.
       const result = await applyWorkbookAdvancement(projectId, { ops, date, source, summary, noteId, saveNote: !noteId && (keepCopy || wantSummary), noteText, noteTitle });
       applying = false;
+      if (ops.some(o => o.op === 'key_date')) bumpKeyDatesVersion();   // refresh any key dates already on screen
       onApplied(result, { wantSummary: wantSummary && !!result.note_id, lines });
     } catch (err) {
       onError(err.message);

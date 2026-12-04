@@ -28,7 +28,7 @@
   let items = [];
   let tab = 'gate';
   let lastProjectId = null;
-  let mode = 'pm';            // 'pm' | 'standard': only changes what the first table is called (see workbookTerms.js)
+  let mode = 'standard';      // 'pm' | 'standard': only changes what the first table is called (see workbookTerms.js)
 
   function chooseMode(m) {
     mode = m;

@@ -1,6 +1,6 @@
 <script>
   // Several projects' workbooks side by side, one tab each, for update meetings. Pick people to get their projects
-  // (two or more: only those they are all on), then add or remove projects. The choice is kept in the page address so
+  // (two or more: only those they are all on, unless ticked to include any of theirs), then add or remove projects. The choice is kept in the page address so
   // a refresh keeps your place. Each tab is the same workbook as inside the project, so edits here are real edits.
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
@@ -12,6 +12,7 @@
   export let projects = [];
 
   let picked = [];     // person keys
+  let anyOf = false;   // two or more people: every project any of them is on, not just the shared ones
   let labels = [];     // chosen projects, as dropdown labels
   let openId = null;
   let restored = false;
@@ -27,31 +28,41 @@
 
   onMount(() => {
     const q = $page.url.searchParams;
-    wanted = { people: q.getAll('person'), ids: (q.get('projects') || '').split(',').map(Number).filter(Boolean), open: Number(q.get('open')) || null };
+    wanted = { any: q.get('any') === '1', people: q.getAll('person'), ids: (q.get('projects') || '').split(',').map(Number).filter(Boolean), open: Number(q.get('open')) || null };
   });
 
   $: if (!restored && wanted && rows.length) {
     picked = wanted.people;
+    anyOf = wanted.any;
     labels = rows.filter(r => wanted.ids.includes(r.project.id)).map(r => label(r.project));
     openId = wanted.open;
     picking = !labels.length;
     restored = true;
   }
 
-  $: if (restored) remember(picked, chosen, current);
+  // With nothing ticked the picker stays open, and the workbooks wait for Done.
+  $: if (restored && !chosen.length) picking = true;
 
-  function remember(who, list, open) {
+  $: if (restored) remember(picked, anyOf, chosen, current);
+
+  function remember(who, any, list, open) {
     const q = new URLSearchParams({ view: 'workbooks' });
     who.forEach(k => q.append('person', k));
+    if (any) q.set('any', '1');
     if (list.length) q.set('projects', list.map(p => p.id).join(','));
     if (open) q.set('open', String(open.id));
     if (`?${q}` !== window.location.search) goto(`?${q}`, { replaceState: true, noScroll: true, keepFocus: true });
   }
 
-  // Changing the people re-ticks the projects; the dropdown can then be adjusted by hand.
+  // Changing the people or the tick box re-ticks the projects; the dropdown can then be adjusted by hand.
   function toggle(key) {
     picked = picked.includes(key) ? picked.filter(k => k !== key) : [...picked, key];
-    labels = picked.length ? rows.filter(r => picked.every(k => r.team.has(k))).map(r => label(r.project)) : [];
+    tickProjects();
+  }
+
+  function tickProjects() {
+    const onIt = r => (anyOf ? picked.some(k => r.team.has(k)) : picked.every(k => r.team.has(k)));
+    labels = picked.length ? rows.filter(onIt).map(r => label(r.project)) : [];
   }
 </script>
 
@@ -62,6 +73,9 @@
       <button type="button" class="wv-chip" class:on={picked.includes(p.key)} aria-pressed={picked.includes(p.key)} on:click={() => toggle(p.key)}>{p.name}</button>
     {/each}
   </div>
+  {#if picked.length > 1}
+    <label class="wv-any"><input type="checkbox" bind:checked={anyOf} on:change={tickProjects}> {anyOf ? 'Currently showing all their projects. Untick to show shared ones only.' : 'Currently showing shared projects only. Tick to show all their projects.'}</label>
+  {/if}
   <div class="wv-projects">
     <span class="form-label">Projects</span>
     <MultiSelectDropdown {options} bind:selected={labels} placeholder="Pick people above, or tick projects here" />
@@ -72,14 +86,12 @@
 </div>
 {/if}
 
-{#if chosen.length}
+{#if chosen.length && !picking}
   <nav class="wv-tabs" aria-label="Projects">
     {#each chosen as p (p.id)}
-      <button type="button" class:active={current?.id === p.id} aria-pressed={current?.id === p.id} on:click={() => { openId = p.id; picking = false; }}>{p.project_name}</button>
+      <button type="button" class:active={current?.id === p.id} aria-pressed={current?.id === p.id} on:click={() => (openId = p.id)}>{p.project_name}</button>
     {/each}
-    {#if !picking}
-      <button type="button" class="wv-change" on:click={() => (picking = true)}>Change people</button>
-    {/if}
+    <button type="button" class="wv-change" on:click={() => (picking = true)}>Change people</button>
   </nav>
   <!-- One workbook at a time: the table wording is shared, so each is loaded fresh when its tab is opened -->
   <div class="wv-book">
@@ -87,7 +99,7 @@
       <WorkbookTab project={current} startTab="action" />
     {/key}
   </div>
-{:else}
+{:else if !chosen.length}
   <p class="wv-empty">{picked.length > 1 ? 'No project has all of them on it. Remove a name, or tick projects.' : 'Pick one or more people to see their workbooks. With two or more, you get the projects they are all on.'}</p>
 {/if}
 
@@ -96,6 +108,7 @@
   .wv-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .wv-chip { font: inherit; font-size: 0.8125rem; font-weight: 500; color: var(--color-slate-600); background: var(--color-white); border: 1px solid var(--color-slate-300); border-radius: var(--radius-pill); padding: 0.25rem 0.8rem; cursor: pointer; }
   .wv-chip.on { background: var(--color-primary-50); border-color: var(--color-primary-500); color: var(--color-primary-700); font-weight: 600; }
+  .wv-any { display: flex; align-items: center; gap: var(--space-2); font-size: 0.8125rem; color: var(--color-slate-700); cursor: pointer; }
   .wv-projects { display: flex; flex-direction: column; max-width: 32rem; }
   .wv-tabs { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .wv-tabs button { font: inherit; font-size: 0.8125rem; font-weight: 600; color: var(--color-slate-700); background: var(--color-white); border: 1px solid var(--color-slate-200); border-radius: var(--radius-md); padding: 0.45rem 0.875rem; cursor: pointer; }

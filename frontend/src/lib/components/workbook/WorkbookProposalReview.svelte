@@ -45,7 +45,8 @@
           <div class="wa-prop-bar">
           <label class="wa-prop-head">
             <input type="checkbox" checked={p.on} on:change={() => toggle(i)}>
-            {#if p.kind === 'new'}<span class="wa-tag wa-new">New {p.data.type}</span><span class="wa-title">{p.edit.subject || p.data.subject}</span>
+            {#if p.kind === 'date'}<span class="wa-tag wa-new">New key date</span><span class="wa-title">{p.edit.title || p.data.title}</span>
+            {:else if p.kind === 'new'}<span class="wa-tag wa-new">New {p.data.type}</span><span class="wa-title">{p.edit.subject || p.data.subject}</span>
             {:else if p.kind === 'link'}<span class="wa-tag wa-link">Link</span><span class="wa-title">{p.label}</span>
             {:else}<span class="wa-tag wa-upd">Update</span><span class="wa-title">{p.label}</span>{/if}
           </label>
@@ -55,7 +56,19 @@
           <dl class="wa-grid">
             <dt>Suggested</dt>
             <dd class="wa-edit">
-              {#if p.kind === 'item'}
+              {#if p.kind === 'date'}
+                <label class="wa-ef wa-wide">
+                  <span class="wa-lab">Title</span>
+                  <input class="form-input wa-ai" value={p.edit.title} on:input={e => setEdit(i, { title: e.target.value })}>
+                </label>
+                <label class="wa-ef">
+                  <span class="wa-lab">Date</span>
+                  <input class="form-input wa-ai" type="date" value={p.edit.date} on:change={e => setEdit(i, { date: e.target.value })}>
+                  {#if p.data.basis}<span class="wa-basis">from “{p.data.basis}”</span>{/if}
+                </label>
+                <div class="wa-ef wa-wide"><span class="wa-prev">Added to the project's key dates and programme.</span></div>
+
+              {:else if p.kind === 'item'}
                 <label class="wa-ef wa-wide">
                   <span class="wa-lh"><span class="wa-lab">{p.it.type === 'action' ? 'New progress entry' : 'Update added'}</span><span class="wa-prev">Previous {p.it.type === 'action' ? 'entry' : 'update'}: {p.it.type === 'action' ? (newest(p.it) ? `${fmtLong(newest(p.it).date)}: ${newest(p.it).text}` : 'none') : (firstLine(p.it.update) || 'none')}</span></span>
                   <textarea class="form-input" class:wa-ai={!!p.edit.note} rows="2" value={p.edit.note} on:input={e => setEdit(i, { note: e.target.value })} placeholder="Nothing suggested. Type one if you want to add it."></textarea>

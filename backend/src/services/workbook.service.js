@@ -27,6 +27,7 @@ Rules:
 - Never propose a priority for a new row. Leave "priority" out entirely; the person reviewing sets it.
 - Only set a "target" date when the notes mention a date or time for that specific item. It can be exact ("22 October") or relative ("next week", "by Friday", "end of the month"); work out the real YYYY-MM-DD from the note date given. Never guess a date, never take it from the date of the next meeting or anything not tied to that item, and never move a date just because other things moved.
 - Whenever you set a "target", also return "target_basis": the exact words copied from the notes that gave the date, for example "by next Friday". If the notes give no date for the item, leave out both "target" and "target_basis". An item with no date mentioned keeps the date it already has.
+- "key_dates" are dates that matter to the project as a whole and go on its programme: for example a report expected by a date, planning committee, a target submission, the end of a consultation, a determination date or a site visit. They are separate from the target date of an action: if the date is only when someone must finish a task, put it on that action and not here. Only include a specific date that is still to come, with "basis" set to the exact words copied from the notes that gave it. Never guess from vague wording ("in a few weeks"). Do not repeat a date already listed under EXISTING KEY DATES unless the notes say it has moved. Keep "title" short, for example "Planning committee" or "Ecology report expected".
 - If the notes contain nothing relevant, return empty arrays.
 
 Reply with only JSON of this shape, no commentary:
@@ -35,7 +36,8 @@ Reply with only JSON of this shape, no commentary:
    {"kind":"item","id":<item id>,"note":"...","status":"not started|in progress|completed","target":"YYYY-MM-DD","target_basis":"words from the notes","owner":"...","reason":"short why","quote":"..."},
    {"kind":"gate","gate_ref":"3.8","note":"...","reason":"...","quote":"..."}],
  "new":[{"type":"action|risk|issue|decision","subject":"short title","text":"full wording","owner":"","target":"","target_basis":"","gate_refs":["3.8"],"parent_id":<existing risk id for an action, existing action or risk id for an issue, or null>,"reason":"...","quote":"..."}],
- "links":[{"item_id":<item id>,"parent_id":<id or null>,"add_gate_refs":["3.7"],"reason":"...","quote":"..."}]}
+ "links":[{"item_id":<item id>,"parent_id":<id or null>,"add_gate_refs":["3.7"],"reason":"...","quote":"..."}],
+ "key_dates":[{"title":"...","date":"YYYY-MM-DD","basis":"words from the notes","reason":"short why","quote":"..."}]}
 Omit optional keys you are not changing.`;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -134,7 +136,7 @@ function extractJson(raw) {
   return null;
 }
 
-export async function suggestWorkbookUpdates({ noteText, noteDate, source, gate, items, owners }) {
+export async function suggestWorkbookUpdates({ noteText, noteDate, source, gate, items, owners, keyDates = [] }) {
   const state = {
     gate: gate.map(g => ({ gate_ref: g.ref, question: g.question, owner: g.owner, score: g.score, comment: (g.comment || '').slice(0, 150) })),
     items: items.map(i => ({
@@ -146,6 +148,8 @@ export async function suggestWorkbookUpdates({ noteText, noteDate, source, gate,
 
   const content = `TODAY'S DATE: ${new Date().toISOString().slice(0, 10)}
 EXISTING OWNER NAMES: ${owners.join(', ') || 'none yet'}
+
+EXISTING KEY DATES: ${keyDates.map(d => `${d.date} ${d.title}`).join('; ') || 'none yet'}
 
 CURRENT WORKBOOK STATE:
 ${JSON.stringify(state)}
@@ -164,5 +168,6 @@ ${String(noteText || '').slice(0, 80000)}`;
     updates: arr(parsed.updates).map(u => ({ ...u, note: clean(u.note), reason: clean(u.reason) })),
     new: arr(parsed.new).map(n => ({ ...n, subject: clean(n.subject), text: clean(n.text), reason: clean(n.reason) })),
     links: arr(parsed.links).map(l => ({ ...l, reason: clean(l.reason) })),
+    key_dates: arr(parsed.key_dates).map(d => ({ ...d, title: clean(d.title), reason: clean(d.reason) })),
   };
 }

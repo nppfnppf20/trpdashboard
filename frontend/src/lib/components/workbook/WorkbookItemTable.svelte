@@ -165,7 +165,7 @@
           </tr>
         {/if}
       {:else}
-        <tr><td colspan={colCount} class="wt-empty">Nothing here{ownerFilter ? ' for this owner' : ''}. Add a {NOUN[type]} or use Add advancement with some notes.</td></tr>
+        <tr><td colspan={colCount} class="wt-empty">Nothing added yet.</td></tr>
       {/each}
     </tbody>
   </table>
@@ -230,6 +230,7 @@
   .wt-done td { opacity: 0.5; }
   .wt-done:hover td { opacity: 0.9; }
   .wt-empty { text-align: center; padding: 1.75rem 1rem; color: var(--color-slate-500); }
+  .wt-table td.wt-empty { padding: 3.5rem 1rem; }
   .wt-hint { margin: 0.5rem 0.125rem; font-size: 0.75rem; color: var(--color-slate-500); }
   .wt-status-cell { text-align: center; }
   .wt-table td.wt-linkcell { text-align: left; }

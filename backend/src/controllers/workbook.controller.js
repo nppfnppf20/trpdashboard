@@ -131,6 +131,24 @@ export async function listActions(req, res) {
   }
 }
 
+// The project's own date fields and its programme events, so a date already recorded is not suggested again.
+const DATE_FIELDS = [
+  ['submission_date', 'Submission'], ['validation_date', 'Validation'], ['lpa_consultation_end_date', 'LPA consultation end'],
+  ['committee_date', 'Planning committee'], ['target_determination_date', 'Target determination'], ['determined_date', 'Determined'],
+  ['expiry_of_1st_stat_period_date', '1st statutory period expiry'], ['eot_date', 'Extension of time'], ['six_months_appeal_window_date', '6 month appeal window'],
+];
+async function loadKeyDates(db, projectId) {
+  const [{ rows: [project] }, { rows: events }] = await Promise.all([
+    db.query(`SELECT ${DATE_FIELDS.map(([f]) => `to_char(${f}, 'YYYY-MM-DD') AS ${f}`).join(', ')} FROM public.projects WHERE id = $1`, [projectId]),
+    db.query(
+      `SELECT e.title, to_char(e.date, 'YYYY-MM-DD') AS date FROM admin_console.programme_events e
+       JOIN public.projects p ON p.unique_id = e.project_id WHERE p.id = $1 ORDER BY e.date`,
+      [projectId]
+    ),
+  ]);
+  return [...DATE_FIELDS.filter(([f]) => project?.[f]).map(([f, title]) => ({ title, date: project[f] })), ...events];
+}
+
 // A parent must be a risk (for an action) or an action / risk (for an issue) in the same project, and not the item itself.
 async function validParent(db, projectId, itemType, parentId, selfId = null) {
   if (parentId == null) return null;
@@ -559,7 +577,9 @@ export async function suggestAdvancement(req, res) {
     const { gate, items } = await loadWorkbook(pool, projectId);
     const owners = [...new Set([...items, ...gate].flatMap(r => String(r.owner || '').split('/').map(s => s.trim())).filter(Boolean))];
     const date = isoDate(req.body?.date) || new Date().toISOString().slice(0, 10);
-    const raw = await suggestWorkbookUpdates({ noteText, noteDate: date, source: str(req.body?.source) || 'Meeting notes', gate, items, owners });
+    // Best effort: if the dates cannot be read, suggestions are still drafted.
+    const keyDates = await loadKeyDates(pool, projectId).catch(err => { console.error('workbook.loadKeyDates error:', err.message); return []; });
+    const raw = await suggestWorkbookUpdates({ noteText, noteDate: date, source: str(req.body?.source) || 'Meeting notes', gate, items, owners, keyDates });
 
     const itemById = new Map(items.map(i => [i.id, i]));
     const gateByRef = new Map(gate.map(g => [g.ref, g]));
@@ -615,7 +635,17 @@ export async function suggestAdvancement(req, res) {
       links.push({ item_id: it.id, patch, reason: str(l.reason), quote: str(l.quote) });
     }
 
-    res.json({ summary: raw.summary, updates, new: newRows, links });
+    const known = new Set(keyDates.map(d => `${d.date}|${normText(d.title)}`));
+    const dates = [];
+    for (const d of raw.key_dates) {
+      const title = str(d.title).trim().slice(0, 200);
+      const key = `${d.date}|${normText(title)}`;
+      if (!title || !dateOk(d.date, d.basis) || known.has(key)) continue;
+      known.add(key);
+      dates.push({ title, date: d.date, basis: str(d.basis).trim(), reason: str(d.reason), quote: str(d.quote) });
+    }
+
+    res.json({ summary: raw.summary, updates, new: newRows, links, key_dates: dates });
   } catch (err) {
     console.error('workbook.suggestAdvancement error:', err);
     res.status(500).json({ error: err.message || 'Failed to draft suggestions' });
@@ -706,6 +736,15 @@ export async function applyAdvancement(req, res) {
         // movement after that. (Risks and issues still get a "Raised from" line in their Update column.)
         await insertItem(client, projectId, { ...d, raised: when, update: d.type === 'action' || d.type === 'decision' ? '' : `${mark}Raised from ${src.toLowerCase()}.` }, userId);
         applied++;
+      } else if (op.op === 'key_date') {
+        // Goes on the project's programme, the same place key dates from the overview's meeting notes go.
+        const title = str(op.title).trim().slice(0, 200);
+        if (!title || !isoDate(op.date)) continue;
+        const { rowCount } = await client.query(
+          `INSERT INTO admin_console.programme_events (project_id, title, date) SELECT unique_id, $2, $3::date FROM public.projects WHERE id = $1`,
+          [projectId, title, op.date]
+        );
+        applied += rowCount;
       } else if (op.op === 'link') {
         const { rows: [it] } = await client.query(`SELECT id, item_type FROM public.workbook_items WHERE id = $1 AND project_id = $2`, [intOrNull(op.item_id), projectId]);
         if (!it) continue;

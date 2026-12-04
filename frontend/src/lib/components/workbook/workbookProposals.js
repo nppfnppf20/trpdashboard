@@ -40,16 +40,19 @@ export function buildProposals(raw, { gate, items, refs, gateWord }) {
     const it = items.find(x => x.id === l.item_id);
     if (it) out.push({ kind: 'link', it, label: itemLabel(it, refs), patch: l.patch, edit: {}, sugg: {}, reason: l.reason, quote: l.quote, on: true });
   }
+  for (const d of raw.key_dates || []) {
+    out.push({ kind: 'date', data: d, edit: { title: d.title, date: d.date }, sugg: {}, reason: d.reason, quote: d.quote, on: true });
+  }
   return out;
 }
 
 // Grouped by the kind of row each suggestion is about; within a group, updates come first, then new rows, then links.
-const KIND_RANK = { gate: 0, item: 0, new: 1, link: 2 };
-const typeOf = p => (p.kind === 'gate' ? 'gate' : p.kind === 'new' ? p.data.type : p.it.type);
+const KIND_RANK = { gate: 0, item: 0, new: 1, link: 2, date: 0 };
+const typeOf = p => (p.kind === 'date' ? 'date' : p.kind === 'gate' ? 'gate' : p.kind === 'new' ? p.data.type : p.it.type);
 
 export function groupProposals(proposals, gateTitle) {
   if (!proposals) return [];
-  const titles = [['gate', gateTitle], ['risk', 'Risks and opportunities'], ['action', 'Actions'], ['issue', 'Issues'], ['decision', 'Decisions']];
+  const titles = [['gate', gateTitle], ['risk', 'Risks and opportunities'], ['action', 'Actions'], ['issue', 'Issues'], ['decision', 'Decisions'], ['date', 'Project key dates']];
   return titles.map(([type, title]) => ({
     type,
     title,
@@ -63,6 +66,7 @@ const parseRefs = s => String(s || '').split(/[\s,;]+/).map(r => r.replace(/^G\d
 // The operation to send for a ticked proposal, or null when there is nothing to change.
 function opFor(p) {
   const e = p.edit;
+  if (p.kind === 'date') return (e.title || '').trim() && e.date ? { op: 'key_date', title: e.title.trim(), date: e.date } : null;
   if (p.kind === 'item') {
     const note = (e.note || '').trim();
     const status = p.it.type !== 'decision' && STATUSES.includes(e.status) && e.status !== p.it.status ? e.status : undefined;
@@ -89,6 +93,7 @@ function describe(p) {
   const e = p.edit;
   if (p.kind === 'new') return `New ${p.data.type}: ${e.subject}${(e.owner || '').trim() ? ` (owner ${e.owner.trim()})` : ''}${e.target ? `, target ${e.target}` : ''}`;
   if (p.kind === 'item') return `Updated ${p.it.type} ${p.label}${(e.note || '').trim() ? `: ${e.note.trim()}` : ''}${e.status !== p.it.status ? ` (now ${e.status})` : ''}`;
+  if (p.kind === 'date') return `Key date added: ${e.title} on ${e.date}`;
   if (p.kind === 'gate') return `${p.label}${(e.note || '').trim() ? `: ${e.note.trim()}` : ''}`;
   return '';
 }
